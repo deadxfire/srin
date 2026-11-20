@@ -12,14 +12,14 @@ class Mailer
      * Send an email.
      *
      * @param array $options [
-     *     'to'       => 'recipient@example.com',
-     *     'subject'  => 'Email Subject',
-     *     'body'     => 'Email content or HTML',
-     *     'is_html'  => true|false (optional, default: true),
-     *     'from'     => 'custom@example.com' (optional),
-     *     'from_name'=> 'Custom Name' (optional),
-     *     'reply_to' => 'user@example.com' (optional),
-     *     'reply_name'=> 'User Name' (optional)
+     *     'to'         => 'recipient@example.com',
+     *     'subject'    => 'Email Subject',
+     *     'body'       => 'Email content or HTML',
+     *     'is_html'    => true|false (optional, default: true),
+     *     'from'       => 'custom@example.com' (optional),
+     *     'from_name'  => 'Custom Name' (optional),
+     *     'reply_to'   => 'user@example.com' (optional),
+     *     'reply_name' => 'User Name' (optional)
      * ]
      * @return array ['success' => bool, 'message' => string]
      */
@@ -68,11 +68,29 @@ class Mailer
         }
 
         // Driver: 'smtp' - via Composer PHPMailer
-        if (class_exists(PHPMailer::class)) {
+        if ($driver === 'smtp') {
+            if (!class_exists(PHPMailer::class)) {
+                Log::warning('Mail driver is "smtp" but PHPMailer is not installed. Falling back to native PHP mail().');
+                return self::sendViaNativeMail($to, $subject, $body, $fromEmail, $fromName, $replyTo, $isHtml, $replyName);
+            }
+
+            $smtp = config('mail.smtp', []);
+            $smtpHost = strtolower(trim((string) ($smtp['host'] ?? '')));
+            $isLocalRelay = in_array($smtpHost, ['localhost', '127.0.0.1', '::1', ''], true);
+            $hasCredentials = trim((string) ($smtp['username'] ?? '')) !== '' && (string) ($smtp['password'] ?? '') !== '';
+
+            // Remote well-known SMTP relays (e.g. Gmail, Office 365, SendGrid) always require credentials.
+            // If credentials are completely missing, warn and fall back to native mail.
+            // Local relays (Mailpit/MailHog on 127.0.0.1) legitimately need no auth.
+            if (!$isLocalRelay && !$hasCredentials && in_array($smtpHost, ['smtp.gmail.com', 'smtp.office365.com', 'smtp.mailgun.org', 'smtp.sendgrid.net'], true)) {
+                Log::warning('Mail driver is "smtp" but MAIL_USERNAME/MAIL_PASSWORD are not set for ' . $smtpHost . '. Falling back to native PHP mail().');
+                return self::sendViaNativeMail($to, $subject, $body, $fromEmail, $fromName, $replyTo, $isHtml, $replyName);
+            }
+
             return self::sendViaPHPMailer($to, $subject, $body, $fromEmail, $fromName, $replyTo, $replyName, $isHtml);
         }
 
-        // Fallback to native mail if PHPMailer class is not loaded
+        // Fallback to native mail if driver is unrecognized
         return self::sendViaNativeMail($to, $subject, $body, $fromEmail, $fromName, $replyTo, $isHtml, $replyName);
     }
 
@@ -115,24 +133,72 @@ class Mailer
             $replyTo = null;
         }
 
-        $mail = new PHPMailer(true);
+        $smtpConfig = config('mail.smtp', []);
+        $host       = trim((string) ($smtpConfig['host'] ?? 'localhost'));
+        $port       = (int) ($smtpConfig['port'] ?? 587);
+        $username   = trim((string) ($smtpConfig['username'] ?? ''));
+        $password   = (string) ($smtpConfig['password'] ?? '');
+        $timeout    = (int) ($smtpConfig['timeout'] ?? 10);
+        $rawEnc     = strtolower(trim((string) ($smtpConfig['encryption'] ?? '')));
 
-        try {
-            $smtpConfig = config('mail.smtp', []);
+        $smtpHostLower = strtolower($host);
+        $isLocalRelay  = in_array($smtpHostLower, ['localhost', '127.0.0.1', '::1', ''], true);
+        $hasAuth       = ($username !== '' && $password !== '');
 
+        // Resolve encryption mode
+        if (in_array($rawEnc, ['none', 'null', 'false', 'off', '0', 'no', ''], true)) {
+            $encryption = 'none';
+        } elseif ($rawEnc === 'ssl' || $rawEnc === 'smtps') {
+            $encryption = 'ssl';
+        } else {
+            $encryption = 'tls';
+        }
+
+        // On local relays with standard non-SSL mock ports (e.g. 1025, 2525, 8025, 1026, 11025),
+        // default/enforced TLS is often a copy-paste artifact from .env.example (smtp.gmail.com).
+        // If not explicitly SSL (465), don't mandate STARTTLS on these ports unless configured.
+        if ($isLocalRelay && in_array($port, [1025, 2525, 8025, 1026, 11025], true) && $encryption === 'tls') {
+            $encryption = 'none';
+        }
+
+        $setupMailer = function (PHPMailer $mail, string $enc) use (
+            $host, $port, $hasAuth, $username, $password, $timeout, $isLocalRelay,
+            $fromEmail, $fromName, $to, $replyTo, $replyName, $subject, $body, $isHtml
+        ): void {
             $mail->isSMTP();
-            $mail->Host       = $smtpConfig['host'] ?? 'localhost';
-            $mail->SMTPAuth   = !empty($smtpConfig['username']);
-            $mail->Username   = $smtpConfig['username'] ?? '';
-            $mail->Password   = $smtpConfig['password'] ?? '';
-            $mail->Port       = (int) ($smtpConfig['port'] ?? 587);
-            $mail->Timeout    = (int) ($smtpConfig['timeout'] ?? 10);
+            $mail->Host     = $host;
+            $mail->Port     = $port;
+            $mail->Timeout  = $timeout;
+            $mail->SMTPAuth = $hasAuth;
 
-            $encryption = strtolower((string) ($smtpConfig['encryption'] ?? ''));
-            if ($encryption === 'tls') {
-                $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
-            } elseif ($encryption === 'ssl') {
+            if ($hasAuth) {
+                $mail->Username = $username;
+                $mail->Password = $password;
+            } else {
+                $mail->Username = '';
+                $mail->Password = '';
+            }
+
+            if ($enc === 'ssl') {
                 $mail->SMTPSecure = PHPMailer::ENCRYPTION_SMTPS;
+                $mail->SMTPAutoTLS = false;
+            } elseif ($enc === 'tls') {
+                $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
+                $mail->SMTPAutoTLS = true;
+            } else {
+                $mail->SMTPSecure = '';
+                $mail->SMTPAutoTLS = false;
+            }
+
+            // Local development relays often use self-signed certificates or don't match hostnames
+            if ($isLocalRelay) {
+                $mail->SMTPOptions = [
+                    'ssl' => [
+                        'verify_peer'       => false,
+                        'verify_peer_name'  => false,
+                        'allow_self_signed' => true,
+                    ],
+                ];
             }
 
             // Sender & Recipient
@@ -150,10 +216,29 @@ class Mailer
             if ($isHtml) {
                 $mail->AltBody = strip_tags($body);
             }
+        };
 
+        $mail = new PHPMailer(true);
+
+        try {
+            $setupMailer($mail, $encryption);
             $mail->send();
             return ['success' => true, 'message' => 'Email sent successfully via SMTP.'];
         } catch (Throwable $e) {
+            // Auto-fallback: If STARTTLS command was rejected / not implemented by the server,
+            // retry once with encryption disabled so local mock relays (Mailpit, MailHog, etc.) don't fail.
+            if ($encryption === 'tls' && (str_contains($e->getMessage(), 'STARTTLS') || str_contains($mail->ErrorInfo, 'STARTTLS'))) {
+                Log::notice("SMTP server at {$host}:{$port} does not implement STARTTLS. Retrying dispatch without TLS encryption.");
+                try {
+                    $retryMail = new PHPMailer(true);
+                    $setupMailer($retryMail, 'none');
+                    $retryMail->send();
+                    return ['success' => true, 'message' => 'Email sent successfully via SMTP (without TLS).'];
+                } catch (Throwable $retryException) {
+                    return ['success' => false, 'message' => 'Mailer Error: ' . $retryMail->ErrorInfo . ' (' . $retryException->getMessage() . ')'];
+                }
+            }
+
             return ['success' => false, 'message' => 'Mailer Error: ' . $mail->ErrorInfo . ' (' . $e->getMessage() . ')'];
         }
     }
@@ -289,4 +374,3 @@ LOG;
         ];
     }
 }
-

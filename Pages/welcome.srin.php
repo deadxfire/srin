@@ -1408,25 +1408,43 @@ echo route('home');</code></pre>
                     <!-- 9. Mail Transfer -->
                     <section id="mail-transfer" class="doc-card">
                         <h2>9. Mail Transfer Feature</h2>
-                        <p>The system provides a ready-to-use mailer in <code>Core\Mailer</code> with three drivers configurable in <code>Config/mail.php</code>:</p>
+                        <p>The system provides a ready-to-use mailer in <code>Core\Mailer</code> with three drivers configurable in <code>Config/mail.php</code> and <code>.env</code>:</p>
 
                         <ul class="feature-bullets">
-                            <li><strong><code>log</code> (Default for Dev):</strong> Dispatched emails are safely logged to <code>Others/logs/mail.log</code> without requiring an external SMTP server.</li>
-                            <li><strong><code>smtp</code>:</strong> Uses PHPMailer (located in <code>Others/</code>) with full TLS/SSL authentication.</li>
+                            <li><strong><code>log</code> (Default for Dev):</strong> Dispatched emails are safely recorded to <code>Others/logs/mail.log</code> without requiring an external SMTP server. Inspect via <code>php srin logs --mail</code>.</li>
+                            <li><strong><code>smtp</code>:</strong> Uses PHPMailer (located in <code>Others/</code>) with full TLS/SSL authentication for production relays (e.g. Gmail, SendGrid, Amazon SES) or local testing servers (Mailpit, MailHog).</li>
                             <li><strong><code>mail</code>:</strong> Uses PHP's native <code>mail()</code> function.</li>
                         </ul>
+
+                        <h3>Local Testing with Mailpit / MailHog:</h3>
+                        <p>For testing real email delivery locally without sending to actual recipient inboxes, configure your <code>.env</code> to connect to Mailpit or MailHog:</p>
+                        <pre><code># Local Mailpit configuration (.env)
+MAIL_DRIVER=smtp
+MAIL_HOST=127.0.0.1
+MAIL_PORT=1025
+MAIL_USERNAME=
+MAIL_PASSWORD=
+MAIL_ENCRYPTION=null</code></pre>
+
+                        <p>The Srin Mailer features intelligent local relay resilience: if a local mock server does not implement STARTTLS or requires no credentials, Srin automatically handles dispatch gracefully without dropping the message.</p>
 
                         <h3>Dispatching an Email in PHP:</h3>
                         <pre><code>use Core\Mailer;
 
-Mailer::send([
+$result = Mailer::send([
     'to'         =&gt; 'admin@example.com',
     'subject'    =&gt; 'New Contact Inquiry',
     'body'       =&gt; '&lt;h2&gt;Hello&lt;/h2&gt;&lt;p&gt;You received a message...&lt;/p&gt;',
     'is_html'    =&gt; true,
     'reply_to'   =&gt; 'customer@example.com',
     'reply_name' =&gt; 'Customer Name',
-]);</code></pre>
+]);
+
+if ($result['success']) {
+    // Email dispatched successfully
+} else {
+    // Log or handle error: $result['message']
+}</code></pre>
                     </section>
 
                     <!-- 10. Composer Support & Automated Setup -->

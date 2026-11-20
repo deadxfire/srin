@@ -339,7 +339,8 @@ srin migrate fresh              # Drop all tables and re-run migrations
 # 5. Create a standard controller
 srin add controller Home
 
-# 6. Create a controller with mail transfer
+# 6. Create an email controller with all mail types & validators
+srin add controller Email
 srin add controller Contact --mail
 
 # 7. Create a new frontend page (.srin.php)
@@ -977,14 +978,60 @@ abort(404, 'Product not found');
 ## ✉️ Mail Transfer System
 
 Configured in `Config/mail.php` with `.env` support:
-- **`'log'` (Default for Development):** Logs all outgoing emails safely to `Others/logs/mail.log` without needing an SMTP connection.
-- **`'smtp'`:** Connects to SMTP servers (e.g. Gmail, Mailgun, SendGrid, Amazon SES) using PHPMailer with SSL/TLS.
+- **`'log'` (Default for Development):** Logs all outgoing emails safely to `Others/logs/mail.log` without needing an SMTP connection. Inspect logs anytime with `php srin logs --mail`.
+- **`'smtp'`:** Connects to SMTP servers (e.g. Gmail, Mailgun, SendGrid, Amazon SES) using PHPMailer with SSL/TLS, or local mock testing servers (Mailpit, MailHog).
 - **`'mail'`:** Dispatches via PHP's native `mail()` function.
 
-### Generating a Controller with Mail Pre-Wired:
+### Local Mock Testing (Mailpit / MailHog)
+For local testing without sending real emails to customer inboxes:
+```ini
+MAIL_DRIVER=smtp
+MAIL_HOST=127.0.0.1
+MAIL_PORT=1025
+MAIL_USERNAME=
+MAIL_PASSWORD=
+MAIL_ENCRYPTION=null
+```
+> [!TIP]
+> The Srin Mailer features automatic local relay resilience: if a local mock relay on port 1025 does not implement STARTTLS or requires no credentials, Srin automatically negotiates plain SMTP dispatch without failing.
+
+### Dispatching Emails in PHP:
+```php
+use Core\Mailer;
+
+$result = Mailer::send([
+    'to'         => 'admin@example.com',
+    'subject'    => 'New Contact Inquiry',
+    'body'       => '<h2>Hello</h2><p>You received a message...</p>',
+    'is_html'    => true,
+    'reply_to'   => 'customer@example.com',
+    'reply_name' => 'Customer Name',
+]);
+
+if ($result['success']) {
+    // Email sent successfully
+}
+```
+
+### Generating a Comprehensive Email Controller via CLI
+
+Generate a complete, production-ready Email Controller pre-wired with all email scenarios, input validators, anti-bot defenses, and automatic email template scaffolding:
+
 ```bash
+srin add controller Email
+# Or with any custom name using the --mail flag:
 srin add controller Contact --mail
 ```
+
+This single command automatically:
+1. Generates `Controller/EmailController.php` (or `ContactController.php`) with pre-wired methods:
+   - `sendContactMail()`: Contact inquiry submission with admin notification, rate-limiting, and user reply-to.
+   - `sendWelcomeMail()`: Transactional onboarding welcome email using the HTML template.
+   - `sendNotificationMail()`: System alerts, status updates, and priority notices.
+   - `sendPasswordResetMail()`: Cryptographically secure one-time token recovery email.
+   - `sendAttachmentMail()`: File attachment delivery with file extension and size validation.
+   - `sendCustomMail()`: Universal dispatcher for any plain text or HTML email.
+2. Automatically scaffolds a responsive, modern HTML email template at **`Pages/Mail/email.srin.php`** using native Srin tags.
 
 ---
 
