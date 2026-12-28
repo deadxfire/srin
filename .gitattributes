@@ -1,0 +1,4 @@
+# Excluded from GitHub release archives / Composer dist installs (`composer create-project`)
+/.github        export-ignore
+/.gitignore     export-ignore
+/.gitattributes export-ignore
