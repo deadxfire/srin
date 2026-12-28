@@ -57,8 +57,8 @@ ErrorDocument 404 /index.php
     # Block direct HTTP access to hidden files/directories (e.g. .git/, .env) except /.well-known/
     RewriteRule (^|/)\.(?!well-known/) - [F,L,NC]
 
-    # Block direct HTTP access to sensitive core directories, CLI tool, and config files
-    RewriteRule ^(\.env(?:\..*)?$|composer\..+$|database/|storage/|Others/|Config/|Core/|Model/|Controller/|Checkpoint/|Middleware/|Command/|Routes/|Pages/|tests/|srin(?:\.bat|\.php)?$) - [F,L,NC]
+    # Block direct HTTP access to sensitive system and application directories, CLI tool, and config files
+    RewriteRule ^(\.env(?:\..*)?$|composer\..+$|system/|database/|storage/|Model/|Controller/|Checkpoint/|Middleware/|Command/|Routes/|Pages/|srin(?:\.bat|\.php)?$) - [F,L,NC]
 
     # Block server-side script types and dotfiles under assets/ (route them to the 404 handler)
     RewriteCond %{REQUEST_URI} ^/?assets/ [NC]

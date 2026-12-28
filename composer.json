@@ -30,8 +30,8 @@
     "autoload": {
         "psr-4": {
             "Controller\\": "Controller/",
-            "Core\\": "Core/",
-            "Config\\": "Config/",
+            "Core\\": "system/Core/",
+            "Config\\": "system/Config/",
             "Model\\": "Model/",
             "Checkpoint\\": "Checkpoint/",
             "Middleware\\": "Middleware/",
@@ -39,11 +39,11 @@
             "Command\\": "Command/"
         },
         "files": [
-            "Core/Helper.php"
+            "system/Core/Helper.php"
         ]
     },
     "config": {
-        "vendor-dir": "Others",
+        "vendor-dir": "system/Others",
         "optimize-autoloader": true,
         "sort-packages": true,
         "process-timeout": 0

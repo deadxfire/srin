@@ -51,8 +51,8 @@ if (php_sapi_name() === 'cli-server') {
     // Let execution fall through to \Core\App::run(), where Router dispatches it as an unmapped route and renders 404!
 }
 
-// 1. Composer Autoloader (packages located in Others/)
-$composerAutoload = __DIR__ . '/Others/autoload.php';
+// 1. Composer Autoloader (packages located in system/Others/)
+$composerAutoload = __DIR__ . '/system/Others/autoload.php';
 
 if (file_exists($composerAutoload)) {
     require_once $composerAutoload;
@@ -61,8 +61,8 @@ if (file_exists($composerAutoload)) {
     spl_autoload_register(function ($class) {
         $prefixes = [
             'Controller\\' => __DIR__ . '/Controller/',
-            'Core\\'       => __DIR__ . '/Core/',
-            'Config\\'     => __DIR__ . '/Config/',
+            'Core\\'       => __DIR__ . '/system/Core/',
+            'Config\\'     => __DIR__ . '/system/Config/',
             'Model\\'            => __DIR__ . '/Model/',
             'Checkpoint\\'       => __DIR__ . '/Checkpoint/',
             'Middleware\\'       => __DIR__ . '/Middleware/',
@@ -83,8 +83,8 @@ if (file_exists($composerAutoload)) {
         }
     });
 
-    if (file_exists(__DIR__ . '/Core/Helper.php')) {
-        require_once __DIR__ . '/Core/Helper.php';
+    if (file_exists(__DIR__ . '/system/Core/Helper.php')) {
+        require_once __DIR__ . '/system/Core/Helper.php';
     }
 }
 

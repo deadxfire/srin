@@ -229,7 +229,7 @@ switch ($command) {
         if ($sub === 'logs' || $sub === 'log') {
             handleClearLogs($baseDir);
         } elseif ($sub === 'views' || $sub === 'view' || $sub === 'cache') {
-            require_once $baseDir . '/Others/autoload.php';
+            require_once $baseDir . '/system/Others/autoload.php';
             \Core\View::clearCache();
             echo color("\n[✓] Compiled view cache cleared successfully!\n\n", 'green');
         } else {
@@ -266,7 +266,7 @@ switch ($command) {
     // Project initialization & setup (.env + APP_KEY + APP_NAME)
     case 'init':
     case 'setup':
-        require_once $baseDir . '/Others/autoload.php';
+        require_once $baseDir . '/system/Others/autoload.php';
         $force = in_array('--force', $arguments);
         \Core\Installer::setup($baseDir, $force);
         break;
@@ -1454,7 +1454,7 @@ HTML;
 function handleListRoutes(string $baseDir): void
 {
     // Autoload routes
-    require_once $baseDir . '/Others/autoload.php';
+    require_once $baseDir . '/system/Others/autoload.php';
 
     $routesFile = $baseDir . '/Routes/link.php';
     if (!file_exists($routesFile)) {
@@ -1535,7 +1535,7 @@ function handleLogs(array $args, string $baseDir): void
         }
     }
 
-    $logFile = $baseDir . ($isMail ? '/Others/logs/mail.log' : '/Others/logs/srin.log');
+    $logFile = $baseDir . ($isMail ? '/system/Others/logs/mail.log' : '/system/Others/logs/srin.log');
 
     if ($isClear) {
         handleClearLogs($baseDir);
@@ -1601,8 +1601,8 @@ function handleLogs(array $args, string $baseDir): void
  */
 function handleClearLogs(string $baseDir): void
 {
-    $appLog = $baseDir . '/Others/logs/srin.log';
-    $mailLog = $baseDir . '/Others/logs/mail.log';
+    $appLog = $baseDir . '/system/Others/logs/srin.log';
+    $mailLog = $baseDir . '/system/Others/logs/mail.log';
     $cleared = [];
 
     if (file_exists($appLog)) {
@@ -1615,7 +1615,7 @@ function handleClearLogs(string $baseDir): void
     }
 
     if (!empty($cleared)) {
-        echo color("\n[✓] Logs cleared: " . implode(', ', $cleared) . " (Others/logs/)\n\n", 'green');
+        echo color("\n[✓] Logs cleared: " . implode(', ', $cleared) . " (system/Others/logs/)\n\n", 'green');
     } else {
         echo color("\n[i] Logs directory is already empty.\n\n", 'cyan');
     }
@@ -1678,15 +1678,15 @@ function handleServe(array $args): void
  */
 function bootstrapApp(string $baseDir): void
 {
-    $autoload = $baseDir . '/Others/autoload.php';
+    $autoload = $baseDir . '/system/Others/autoload.php';
     if (file_exists($autoload)) {
         require_once $autoload;
     } else {
         spl_autoload_register(function ($class) use ($baseDir) {
             $prefixes = [
                 'Controller\\'        => $baseDir . '/Controller/',
-                'Core\\'              => $baseDir . '/Core/',
-                'Config\\'            => $baseDir . '/Config/',
+                'Core\\'              => $baseDir . '/system/Core/',
+                'Config\\'            => $baseDir . '/system/Config/',
                 'Model\\'             => $baseDir . '/Model/',
                 'Checkpoint\\'        => $baseDir . '/Checkpoint/',
                 'Middleware\\'        => $baseDir . '/Middleware/',
@@ -1707,8 +1707,8 @@ function bootstrapApp(string $baseDir): void
             }
         });
 
-        if (file_exists($baseDir . '/Core/Helper.php')) {
-            require_once $baseDir . '/Core/Helper.php';
+        if (file_exists($baseDir . '/system/Core/Helper.php')) {
+            require_once $baseDir . '/system/Core/Helper.php';
         }
     }
     \Core\App::loadEnv($baseDir . '/.env');
@@ -2420,9 +2420,12 @@ function handleUpgrade(array $args, string $baseDir): void
     }
 
     // Determine local version
-    $localVersion = '1.4.2';
-    if (file_exists($baseDir . '/Core/App.php')) {
-        $appCode = (string) file_get_contents($baseDir . '/Core/App.php');
+    $localVersion = '1.5.0';
+    $localAppPath = file_exists($baseDir . '/system/Core/App.php')
+        ? $baseDir . '/system/Core/App.php'
+        : $baseDir . '/Core/App.php';
+    if (file_exists($localAppPath)) {
+        $appCode = (string) file_get_contents($localAppPath);
         if (preg_match("/public const VERSION = '([^']+)';/", $appCode, $m)) {
             $localVersion = $m[1];
         }
@@ -2441,9 +2444,9 @@ function handleUpgrade(array $args, string $baseDir): void
         }
     }
 
-    // Fallback: check raw Core/App.php from main branch
+    // Fallback: check raw system/Core/App.php from main branch
     if (!$remoteVersion) {
-        $rawApp = srinHttpGet("https://raw.githubusercontent.com/deadxfire/srin/{$branch}/Core/App.php");
+        $rawApp = srinHttpGet("https://raw.githubusercontent.com/deadxfire/srin/{$branch}/system/Core/App.php");
         if ($rawApp && preg_match("/public const VERSION = '([^']+)';/", $rawApp, $m)) {
             $remoteVersion = $m[1];
         }
@@ -2559,14 +2562,14 @@ function handleUpgrade(array $args, string $baseDir): void
     $entries = scandir($tempExtractDir);
     foreach ($entries as $entry) {
         if ($entry !== '.' && $entry !== '..' && is_dir($tempExtractDir . '/' . $entry)) {
-            if (file_exists($tempExtractDir . '/' . $entry . '/Core')) {
+            if (is_dir($tempExtractDir . '/' . $entry . '/system/Core') || is_dir($tempExtractDir . '/' . $entry . '/Core')) {
                 $sourceDir = $tempExtractDir . '/' . $entry;
                 break;
             }
         }
     }
 
-    if (!is_dir($sourceDir . '/Core')) {
+    if (!is_dir($sourceDir . '/system/Core') && !is_dir($sourceDir . '/Core')) {
         echo color("\n[X] Error: Invalid package structure received from GitHub.\n\n", 'red');
         srinDeleteDirectory($tempExtractDir);
         return;
@@ -2574,39 +2577,46 @@ function handleUpgrade(array $args, string $baseDir): void
 
     echo "  " . color("[DONE]", 'green') . " Archive extracted successfully.\n";
 
-    // Step 3: Overwrite default core files
+    // Step 3: Overwrite default system files
     echo "[3/4] Overwriting default system files...\n";
 
-    // A. Overwrite Core/
-    if (is_dir($sourceDir . '/Core')) {
-        $c = srinCopyDirectory($sourceDir . '/Core', $baseDir . '/Core', [], $isDryRun);
-        echo "  " . color("[DONE]", 'green') . " Upgraded Core/ framework engine ({$c} files)\n";
+    $srcCore   = is_dir($sourceDir . '/system/Core') ? $sourceDir . '/system/Core' : $sourceDir . '/Core';
+    $srcConfig = is_dir($sourceDir . '/system/Config') ? $sourceDir . '/system/Config' : $sourceDir . '/Config';
+    $srcOthers = is_dir($sourceDir . '/system/Others') ? $sourceDir . '/system/Others' : $sourceDir . '/Others';
+
+    // A. Overwrite system/Core/
+    if (is_dir($srcCore)) {
+        $c = srinCopyDirectory($srcCore, $baseDir . '/system/Core', [], $isDryRun);
+        echo "  " . color("[DONE]", 'green') . " Upgraded system/Core/ framework engine ({$c} files)\n";
     }
 
-    // B. Upgrade Config/ (only copy brand new configuration files without overwriting existing ones)
-    if (is_dir($sourceDir . '/Config')) {
+    // B. Upgrade system/Config/ (only copy brand new configuration files without overwriting existing ones)
+    if (is_dir($srcConfig)) {
         $c = 0;
-        $configEntries = scandir($sourceDir . '/Config');
+        if (!$isDryRun && !is_dir($baseDir . '/system/Config')) {
+            @mkdir($baseDir . '/system/Config', 0755, true);
+        }
+        $configEntries = scandir($srcConfig);
         if ($configEntries !== false) {
             foreach ($configEntries as $entry) {
                 if ($entry !== '.' && $entry !== '..' && str_ends_with($entry, '.php')) {
-                    $destFile = $baseDir . '/Config/' . $entry;
+                    $destFile = $baseDir . '/system/Config/' . $entry;
                     if (!file_exists($destFile)) {
                         if (!$isDryRun) {
-                            copy($sourceDir . '/Config/' . $entry, $destFile);
+                            copy($srcConfig . '/' . $entry, $destFile);
                         }
                         $c++;
                     }
                 }
             }
         }
-        echo "  " . color("[DONE]", 'green') . " Preserved Config/ definitions ({$c} new files added)\n";
+        echo "  " . color("[DONE]", 'green') . " Preserved system/Config/ definitions ({$c} new files added)\n";
     }
 
-    // C. Overwrite Others/ (excluding runtime logs)
-    if (is_dir($sourceDir . '/Others')) {
-        $c = srinCopyDirectory($sourceDir . '/Others', $baseDir . '/Others', ['logs'], $isDryRun);
-        echo "  " . color("[DONE]", 'green') . " Upgraded Others/ vendors & autoloaders ({$c} files)\n";
+    // C. Overwrite system/Others/ (excluding runtime logs)
+    if (is_dir($srcOthers)) {
+        $c = srinCopyDirectory($srcOthers, $baseDir . '/system/Others', ['logs'], $isDryRun);
+        echo "  " . color("[DONE]", 'green') . " Upgraded system/Others/ vendors & autoloaders ({$c} files)\n";
     }
 
     // D. Overwrite root system scripts (preserve user composer.json)
@@ -2924,8 +2934,8 @@ function srinDeleteDirectory(string $dir): bool
  */
 function handleKeyGenerate(array $args, string $baseDir): void
 {
-    require_once $baseDir . '/Core/Crypt.php';
-    require_once $baseDir . '/Core/Installer.php';
+    require_once $baseDir . '/system/Core/Crypt.php';
+    require_once $baseDir . '/system/Core/Installer.php';
 
     $force = in_array('--force', $args, true);
     $envFile = $baseDir . '/.env';
@@ -2965,7 +2975,7 @@ function handleKeyGenerate(array $args, string $baseDir): void
  */
 function handleSecretsScan(array $args, string $baseDir): void
 {
-    require_once $baseDir . '/Core/SecretScanner.php';
+    require_once $baseDir . '/system/Core/SecretScanner.php';
 
     $strict  = in_array('--strict', $args, true);
     $staged  = in_array('--staged', $args, true);

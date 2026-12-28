@@ -24,12 +24,12 @@ database/*.sqlite-wal
 *.bak
 
 # Mail & application logs
-Others/logs/*.log
-Others/logs/*.log.*
+system/Others/logs/*.log
+system/Others/logs/*.log.*
 
 # Cache & temporary files
-Others/cache/
-Others/temp/
+system/Others/cache/
+system/Others/temp/
 
 # Private uploaded files (keep protection guards)
 storage/uploads/*

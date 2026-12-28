@@ -36,11 +36,11 @@ description = "Ignore example templates, documentation placeholders, and scanner
 paths = [
     '''^\.env\.example$''',
     '''^\.gitleaks\.toml$''',
-    '''^Core/SecretScanner\.php$''',
-    '''^Core/Log\.php$''',
-    '''^Others/phpmailer/''',
-    '''^Others/composer/''',
-    '''^Others/cache/''',
+    '''^system/Core/SecretScanner\.php$''',
+    '''^system/Core/Log\.php$''',
+    '''^system/Others/phpmailer/''',
+    '''^system/Others/composer/''',
+    '''^system/Others/cache/''',
 ]
 regexes = [
     '''(?i)^(your_|example|dummy|placeholder|change_?me|secret$|secret_[a-z_]+$|password$)''',
