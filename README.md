@@ -34,7 +34,7 @@ After installation completes, start the local development server:
 ```bash
 php srin serve
 ```
-Visit **`http://localhost:8000`** in your browser.
+Visit **`http://localhost:1995`** in your browser.
 
 ---
 
@@ -236,7 +236,7 @@ Block automated spam bots on contact and inquiry forms without slow, intrusive C
 Defend endpoints against flood attacks with `$this->rateLimit('contact-form', 5, 60)`. When limits are exceeded, requests cleanly abort with HTTP 429 Too Many Requests.
 
 ### 5. 404 Cloaking for Core & Internal Files
-Direct HTTP access to internal code files (e.g. `http://localhost:8000/core/App.php`, `/Config/mail.php`, `/Pages/welcome.srin.php`, or `.env`) **always returns HTTP 404 Not Found** with your custom 404 error page, instead of a revealing 403 Forbidden. Attackers cannot discover whether files exist or probe your internal directory structure.
+Direct HTTP access to internal code files (e.g. `http://localhost:1995/core/App.php`, `/Config/mail.php`, `/Pages/welcome.srin.php`, or `.env`) **always returns HTTP 404 Not Found** with your custom 404 error page, instead of a revealing 403 Forbidden. Attackers cannot discover whether files exist or probe your internal directory structure.
 
 ### 6. Download File Isolation (Strictly from `assets/`)
 Downloadable files are strictly restricted to the `assets/` directory (e.g. `assets/downloads/`):
@@ -312,10 +312,10 @@ Run `php srin` (or `php srin.php`) to generate controllers, checkpoints, models,
 
 ```bash
 # 1. Start development server
-php srin serve                                  # Default (localhost:8000)
+php srin serve                                  # Default (localhost:1995)
 php srin serve --port=8080                      # Custom port
-php srin serve --host=0.0.0.0 --port=8000       # Bind to all network interfaces (for VPS / LAN / server)
-php srin serve 0.0.0.0:8000                     # Shorthand host and port format
+php srin serve --host=0.0.0.0 --port=1995       # Bind to all network interfaces (for VPS / LAN / server)
+php srin serve 0.0.0.0:1995                     # Shorthand host and port format
 
 # 2. Application Logging (Terminal Log Viewer)
 php srin logs                        # View latest application log entries
@@ -784,7 +784,7 @@ Link assets directly inside `.srin.php` templates:
 <img src="[[ asset('/icons/check.svg') ]]" alt="Check">
 ```
 
-> **Direct Links & Subfolder Safe:** `[[ asset('/path') ]]` generates complete absolute URLs (e.g. `http://localhost:8000/assets/...`), auto-maps image filenames directly to `assets/images/`, and automatically detects whether your site is on a root domain (`https://mysite.com`) or inside a server subfolder (`https://mysite.com/subfolder/`).
+> **Direct Links & Subfolder Safe:** `[[ asset('/path') ]]` generates complete absolute URLs (e.g. `http://localhost:1995/assets/...`), auto-maps image filenames directly to `assets/images/`, and automatically detects whether your site is on a root domain (`https://mysite.com`) or inside a server subfolder (`https://mysite.com/subfolder/`).
 
 ---
 

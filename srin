@@ -1627,7 +1627,7 @@ function handleClearLogs(string $baseDir): void
 function handleServe(array $args): void
 {
     $host = 'localhost';
-    $port = 8000;
+    $port = 1995;
 
     for ($i = 0; $i < count($args); $i++) {
         $arg = $args[$i];
@@ -1655,7 +1655,7 @@ function handleServe(array $args): void
     }
 
     if ($port <= 0 || $port > 65535) {
-        $port = 8000;
+        $port = 1995;
     }
     $host = preg_replace('/[^a-zA-Z0-9\.\_\-]/', '', $host) ?: 'localhost';
 
@@ -2420,7 +2420,7 @@ function handleUpgrade(array $args, string $baseDir): void
     }
 
     // Determine local version
-    $localVersion = '1.4.0';
+    $localVersion = '1.4.1';
     if (file_exists($baseDir . '/Core/App.php')) {
         $appCode = (string) file_get_contents($baseDir . '/Core/App.php');
         if (preg_match("/public const VERSION = '([^']+)';/", $appCode, $m)) {
@@ -3074,7 +3074,7 @@ function showHelp(): void
     echo "  " . color("init [--force]", 'green') . "                    Initialize project (.env, project name, APP_KEY)\n";
     echo "  " . color("commands", 'green') . "                          List all custom CLI and cPanel cron commands\n";
     echo "  " . color("links", 'green') . "                            List all registered route links from Routes/link.php\n";
-    echo "  " . color("serve [--host=0.0.0.0] [--port=8000]", 'green') . " Start PHP development server (aliases: dev, up)\n";
+    echo "  " . color("serve [--host=0.0.0.0] [--port=1995]", 'green') . " Start PHP development server (aliases: dev, up)\n";
     echo "  " . color("key [--force]", 'green') . "                    Generate application 256-bit encryption key (APP_KEY)\n";
     echo "  " . color("secrets:scan [--staged|--history|--strict]", 'green') . " Scan repo/history/.env for exposed secrets (redacted)\n";
     echo "  " . color("logs [-f] [--lines=N] [--mail]", 'green') . "   View application logs in terminal (live tail with -f)\n";

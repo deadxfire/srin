@@ -22,7 +22,7 @@ class Igniter
     /**
      * Framework version.
      */
-    public const VERSION = '1.4.0';
+    public const VERSION = '1.4.1';
 
     /**
      * Boot timestamp in microtime.
