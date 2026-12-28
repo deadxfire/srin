@@ -18,6 +18,7 @@ class ComposerStaticInit769df824332685d8337a2d092b2c8412
         'M' =>
         array (
             'Model\\' => 6,
+            'Middleware\\' => 11,
         ),
         'D' =>
         array (
@@ -41,6 +42,10 @@ class ComposerStaticInit769df824332685d8337a2d092b2c8412
         'Model\\' =>
         array (
             0 => __DIR__ . '/../..' . '/Model',
+        ),
+        'Middleware\\' =>
+        array (
+            0 => __DIR__ . '/../..' . '/Middleware',
         ),
         'Database\\Seeders\\' =>
         array (
@@ -82,11 +87,18 @@ class ComposerStaticInit769df824332685d8337a2d092b2c8412
         'Core\\Crypt' => __DIR__ . '/../..' . '/Core/Crypt.php',
         'Core\\Database' => __DIR__ . '/../..' . '/Core/Database.php',
         'Core\\Engine' => __DIR__ . '/../..' . '/Core/Engine.php',
+        'Core\\FileGuard' => __DIR__ . '/../..' . '/Core/FileGuard.php',
         'Core\\Igniter' => __DIR__ . '/../..' . '/Core/Igniter.php',
         'Core\\Installer' => __DIR__ . '/../..' . '/Core/Installer.php',
         'Core\\Link' => __DIR__ . '/../..' . '/Core/Link.php',
         'Core\\Log' => __DIR__ . '/../..' . '/Core/Log.php',
         'Core\\Mailer' => __DIR__ . '/../..' . '/Core/Mailer.php',
+        'Core\\Middleware' => __DIR__ . '/../..' . '/Core/Middleware.php',
+        'Core\\Middlewares\\CsrfMiddleware' => __DIR__ . '/../..' . '/Core/Middlewares/CsrfMiddleware.php',
+        'Core\\Middlewares\\JsonOnlyMiddleware' => __DIR__ . '/../..' . '/Core/Middlewares/JsonOnlyMiddleware.php',
+        'Core\\Middlewares\\RequireHttpsMiddleware' => __DIR__ . '/../..' . '/Core/Middlewares/RequireHttpsMiddleware.php',
+        'Core\\Middlewares\\RoleMiddleware' => __DIR__ . '/../..' . '/Core/Middlewares/RoleMiddleware.php',
+        'Core\\Middlewares\\ThrottleMiddleware' => __DIR__ . '/../..' . '/Core/Middlewares/ThrottleMiddleware.php',
         'Core\\Migration' => __DIR__ . '/../..' . '/Core/Migration.php',
         'Core\\Migrator' => __DIR__ . '/../..' . '/Core/Migrator.php',
         'Core\\Model' => __DIR__ . '/../..' . '/Core/Model.php',
@@ -101,6 +113,7 @@ class ComposerStaticInit769df824332685d8337a2d092b2c8412
         'Core\\Route' => __DIR__ . '/../..' . '/Core/Route.php',
         'Core\\Router' => __DIR__ . '/../..' . '/Core/Router.php',
         'Core\\Schema' => __DIR__ . '/../..' . '/Core/Schema.php',
+        'Core\\SecretScanner' => __DIR__ . '/../..' . '/Core/SecretScanner.php',
         'Core\\Security' => __DIR__ . '/../..' . '/Core/Security.php',
         'Core\\Seeder' => __DIR__ . '/../..' . '/Core/Seeder.php',
         'Core\\Spark' => __DIR__ . '/../..' . '/Core/Spark.php',

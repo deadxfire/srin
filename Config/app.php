@@ -21,7 +21,7 @@ return [
     'name' => env('APP_NAME', 'Srin Engine'),
 
     // Framework Version
-    'version' => env('APP_VERSION', '1.3.0'),
+    'version' => env('APP_VERSION', '1.4.0'),
 
     // Lead Developer / Architect
     'developer' => 'Arindam Makar',
@@ -34,6 +34,9 @@ return [
 
     // Debug Mode: true displays verbose errors; false renders clean 500 pages (fail-closed for security)
     'debug' => (bool) env('APP_DEBUG', false),
+
+    // Restrictive nonce-based Content Security Policy (CSP) header enabled by default
+    'csp_enabled' => (bool) env('APP_CSP_ENABLED', true),
 
     // Application Encryption Key (used by Core\Crypt for AES-256-GCM encryption & optional peppers)
     'key' => env('APP_KEY', ''),

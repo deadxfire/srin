@@ -35,6 +35,17 @@ class Mailer
         $fromName = trim(str_replace(['<', '>', '"'], '', Security::singleLine((string) ($options['from_name'] ?? config('mail.from.name', 'My Website')))));
         $replyTo = $options['reply_to'] ?? null;
         $replyName = trim(str_replace(['<', '>', '"'], '', Security::singleLine((string) ($options['reply_name'] ?? ''))));
+        $attachments = [];
+        if (!empty($options['attachment']) && is_string($options['attachment'])) {
+            $attachments[] = $options['attachment'];
+        }
+        if (!empty($options['attachments']) && is_array($options['attachments'])) {
+            foreach ($options['attachments'] as $att) {
+                if (is_string($att) && $att !== '') {
+                    $attachments[] = $att;
+                }
+            }
+        }
 
         if (empty($to) || !filter_var($to, FILTER_VALIDATE_EMAIL)) {
             return ['success' => false, 'message' => 'Recipient email (to) is invalid or required.'];
@@ -87,7 +98,7 @@ class Mailer
                 return self::sendViaNativeMail($to, $subject, $body, $fromEmail, $fromName, $replyTo, $isHtml, $replyName);
             }
 
-            return self::sendViaPHPMailer($to, $subject, $body, $fromEmail, $fromName, $replyTo, $replyName, $isHtml);
+            return self::sendViaPHPMailer($to, $subject, $body, $fromEmail, $fromName, $replyTo, $replyName, $isHtml, $attachments);
         }
 
         // Fallback to native mail if driver is unrecognized
@@ -105,7 +116,8 @@ class Mailer
         string $fromName,
         ?string $replyTo,
         string $replyName,
-        bool $isHtml
+        bool $isHtml,
+        array $attachments = []
     ): array {
         $to        = Security::singleLine($to);
         $fromEmail = Security::singleLine($fromEmail);
@@ -163,7 +175,7 @@ class Mailer
 
         $setupMailer = function (PHPMailer $mail, string $enc) use (
             $host, $port, $hasAuth, $username, $password, $timeout, $isLocalRelay,
-            $fromEmail, $fromName, $to, $replyTo, $replyName, $subject, $body, $isHtml
+            $fromEmail, $fromName, $to, $replyTo, $replyName, $subject, $body, $isHtml, $attachments
         ): void {
             $mail->isSMTP();
             $mail->Host     = $host;
@@ -215,6 +227,43 @@ class Mailer
             $mail->Body    = $body;
             if ($isHtml) {
                 $mail->AltBody = strip_tags($body);
+            }
+
+            // Attachments: strictly allow ONLY validated files inside storage/uploads/ or assets/
+            // (prevents accidentally emailing .env, Config/, database/, or source files)
+            if (!empty($attachments)) {
+                $baseRoot = dirname(__DIR__);
+                $allowedDirs = array_filter([
+                    realpath($baseRoot . '/storage/uploads'),
+                    realpath($baseRoot . '/assets'),
+                ]);
+
+                foreach ($attachments as $attPath) {
+                    $realAtt = realpath($attPath);
+                    if (!$realAtt || !is_file($realAtt)) {
+                        continue;
+                    }
+
+                    $inAllowedDir = false;
+                    foreach ($allowedDirs as $dir) {
+                        if (str_starts_with($realAtt, $dir . DIRECTORY_SEPARATOR)) {
+                            $inAllowedDir = true;
+                            break;
+                        }
+                    }
+                    if (!$inAllowedDir) {
+                        continue;
+                    }
+
+                    $baseName = basename($realAtt);
+                    $ext = strtolower(pathinfo($realAtt, PATHINFO_EXTENSION));
+                    if (str_starts_with($baseName, '.') || in_array($ext, FileGuard::FORBIDDEN_EXTENSIONS, true)) {
+                        continue;
+                    }
+
+                    $safeFilename = FileGuard::sanitizeDownloadFilename($baseName, 'attachment');
+                    $mail->addAttachment($realAtt, $safeFilename);
+                }
             }
         };
 
@@ -344,9 +393,15 @@ class Mailer
 
         $logDir = Log::getLogDir();
         $logFile = $logDir . '/mail.log';
+        $isNew = !file_exists($logFile);
         $timestamp = date('Y-m-d H:i:s');
         $divider = str_repeat('-', 50);
 
+        if (strtolower((string) config('app.env', 'production')) === 'production') {
+            Log::warning('MAIL_DRIVER=log is active in production; email bodies may contain sensitive tokens.');
+        }
+
+        $safeBody = Log::redactText($body);
         $fromDisplay = $fromName !== '' ? "{$fromName} <{$fromEmail}>" : "<{$fromEmail}>";
         $replyDisplay = '';
         if ($replyTo !== null) {
@@ -361,12 +416,15 @@ From: {$fromDisplay}
 Reply-To: {$replyDisplay}
 Subject: {$subject}
 Body:
-{$body}
+{$safeBody}
 {$divider}
 
 LOG;
 
         file_put_contents($logFile, $logEntry, FILE_APPEND | LOCK_EX);
+        if ($isNew) {
+            @chmod($logFile, 0600);
+        }
 
         return [
             'success' => true,

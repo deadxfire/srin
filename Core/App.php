@@ -9,7 +9,7 @@ class App
     /**
      * Current framework version.
      */
-    public const VERSION = '1.3.0';
+    public const VERSION = '1.4.0';
 
     /**
      * Load environment variables from .env file into $_ENV, $_SERVER, and putenv().
@@ -27,10 +27,15 @@ class App
         }
 
         foreach ($lines as $line) {
-            $line = trim($line);
+            $line = trim(str_replace("\0", '', $line));
             // Skip comments and empty lines
             if ($line === '' || str_starts_with($line, '#')) {
                 continue;
+            }
+
+            // Support optional shell-style `export KEY=VALUE`
+            if (preg_match('/^export\s+(.+)$/', $line, $em)) {
+                $line = trim($em[1]);
             }
 
             // Must contain '='
@@ -42,12 +47,20 @@ class App
             $key = trim($key);
             $value = trim($value);
 
-            // Strip enclosing quotes: "value" or 'value'
+            // Strictly validate environment variable identifier
+            if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $key)) {
+                continue;
+            }
+
+            // Parse quoted values or strip inline `# comment` from unquoted values
             if (
-                (str_starts_with($value, '"') && str_ends_with($value, '"')) ||
-                (str_starts_with($value, "'") && str_ends_with($value, "'"))
+                strlen($value) >= 2 &&
+                ((str_starts_with($value, '"') && str_ends_with($value, '"')) ||
+                (str_starts_with($value, "'") && str_ends_with($value, "'")))
             ) {
                 $value = substr($value, 1, -1);
+            } elseif (preg_match('/^([^\r\n]*?)\s+#.*$/', $value, $cm)) {
+                $value = trim($cm[1]);
             }
 
             // Populate $_ENV, $_SERVER, and putenv only if not already set by system/server environment
@@ -82,10 +95,13 @@ class App
         Response::status(500);
 
         if ($isDebug) {
-            $msg = htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8');
-            $file = htmlspecialchars($e->getFile(), ENT_QUOTES, 'UTF-8');
-            $line = $e->getLine();
-            $trace = htmlspecialchars($e->getTraceAsString(), ENT_QUOTES, 'UTF-8');
+            $msg = Security::escape($e->getMessage());
+            $file = Security::escape($e->getFile());
+            $line = (int) $e->getLine();
+            $trace = Security::escape($e->getTraceAsString());
+            $faviconSvgUrl = Security::escapeUrl(function_exists('asset') ? asset('/favicon.svg') : '/assets/favicon.svg', '/assets/favicon.svg');
+            $faviconIcoUrl = Security::escapeUrl(function_exists('asset') ? asset('/favicon.ico') : '/assets/favicon.ico', '/assets/favicon.ico');
+            $nonce = Security::escapeAttr(Security::cspNonce());
 
             echo <<<HTML
             <!DOCTYPE html>
@@ -93,7 +109,9 @@ class App
             <head>
                 <meta charset="UTF-8">
                 <title>Application Error</title>
-                <style>
+                <link rel="icon" type="image/svg+xml" href="{$faviconSvgUrl}">
+                <link rel="alternate icon" href="{$faviconIcoUrl}">
+                <style nonce="{$nonce}">
                     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f172a; color: #f8fafc; padding: 40px 20px; line-height: 1.6; }
                     .error-container { max-width: 900px; margin: 0 auto; background: #1e293b; border-radius: 12px; padding: 30px; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.5); border-left: 6px solid #ef4444; }
                     h1 { color: #f87171; margin-top: 0; font-size: 1.8rem; }

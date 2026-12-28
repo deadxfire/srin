@@ -4,19 +4,31 @@ namespace Checkpoint;
 
 use Core\Auth;
 use Core\Checkpoint;
+use Core\Response;
 
 /**
  * ============================================================================
  * AuthCheckpoint ('auth')
  * ============================================================================
- * Requires incoming visitor to be signed in.
- * Halts and redirects unauthenticated guests to the login page.
+ * Requires incoming visitor to be signed in with an active account.
+ * Returns HTTP 401 JSON for API/AJAX requests, or redirects browser guests to login.
  */
 class AuthCheckpoint extends Checkpoint
 {
     public function enter(): mixed
     {
-        if (Auth::guest()) {
+        $user = Auth::user();
+
+        if (!$user || !Auth::isActive($user)) {
+            if ($user) {
+                Auth::logout();
+            }
+
+            if (Response::expectsJson()) {
+                Response::renderError(401, 'Authentication required.');
+                return false;
+            }
+
             if (function_exists('flash')) {
                 flash('error', 'Please sign in to access this page.');
             }

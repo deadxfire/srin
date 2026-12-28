@@ -20,6 +20,11 @@ class Account extends Model
     protected static string $table = 'users';
 
     /**
+     * Accounts are self-owned: ownership check matches primary key `id`.
+     */
+    protected static string $ownerColumn = 'id';
+
+    /**
      * Attributes permitted for mass-assignment.
      *
      * @var array<string>

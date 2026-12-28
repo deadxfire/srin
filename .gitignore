@@ -1,16 +1,40 @@
-# Environment variables
+# Environment variables & local secrets
 .env
+.env.*
+!.env.example
 
-# Database
+# Cryptographic keys & certificates
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.csr
+*.jks
+*.kdbx
+
+# Database & backups
 database/*.sqlite
 database/*.sqlite-journal
+database/*.sqlite-shm
+database/*.sqlite-wal
+*.db
+*.sql
+*.bak
 
-# Mail logs
+# Mail & application logs
 Others/logs/*.log
+Others/logs/*.log.*
 
 # Cache & temporary files
 Others/cache/
 Others/temp/
+
+# Private uploaded files (keep protection guards)
+storage/uploads/*
+!storage/uploads/.htaccess
+!storage/uploads/index.html
 
 # IDE files
 .vscode/

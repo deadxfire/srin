@@ -30,6 +30,12 @@ abstract class Model implements ArrayAccess, JsonSerializable
     protected static string $primaryKey = 'id';
 
     /**
+     * Column storing the owning user/account ID for object-level authorization.
+     * Override to 'id' on user/account models (self-ownership), or 'account_id'/'owner_id' as needed.
+     */
+    protected static string $ownerColumn = 'user_id';
+
+    /**
      * Indicates if the model should manage created_at & updated_at timestamps.
      */
     public bool $timestamps = true;
@@ -123,6 +129,172 @@ abstract class Model implements ArrayAccess, JsonSerializable
     }
 
     /**
+     * Get the owner column name used for object-level authorization.
+     */
+    public static function getOwnerColumn(): string
+    {
+        return static::$ownerColumn;
+    }
+
+    /**
+     * Determine whether this model instance belongs to the specified (or current) active user.
+     * Fails closed (returns false) if unauthenticated, inactive, or owner ID is missing.
+     */
+    public function isOwnedBy(?object $user = null, ?string $ownerColumn = null): bool
+    {
+        $actor = $user ?? Auth::user();
+        if (!$actor || !Auth::isActive($actor)) {
+            return false;
+        }
+
+        $col = $ownerColumn ?? static::getOwnerColumn();
+        $ownerId = $this->getAttribute($col);
+        $actorId = $actor->id ?? null;
+
+        if ($ownerId === null || $ownerId === '' || $actorId === null || $actorId === '') {
+            return false;
+        }
+
+        return (string) $ownerId === (string) $actorId;
+    }
+
+    /**
+     * Start a query strictly scoped to records owned by the specified (or currently authenticated) user.
+     * Fails closed (returns zero rows) when unauthenticated or inactive.
+     */
+    public static function forUser(?object $user = null, ?string $ownerColumn = null): QueryBuilder
+    {
+        $actor = $user ?? Auth::user();
+        $col = $ownerColumn ?? static::getOwnerColumn();
+
+        if (!$actor || !Auth::isActive($actor)) {
+            return static::query()->ownedBy(null, $col);
+        }
+
+        return static::query()->ownedBy($actor, $col);
+    }
+
+    /**
+     * Fetch a single record by primary key ONLY if owned by the specified (or current) user,
+     * or if the user is an active admin and $allowAdmin is true.
+     * Returns null if unauthenticated, inactive, missing, or owned by another user.
+     */
+    public static function findOwned(mixed $id, ?object $user = null, ?string $ownerColumn = null, bool $allowAdmin = false): ?static
+    {
+        $actor = $user ?? Auth::user();
+        if (!$actor || !Auth::isActive($actor)) {
+            return null;
+        }
+
+        if ($id === null || $id === '' || (!is_int($id) && !is_string($id))) {
+            return null;
+        }
+
+        $record = static::find($id);
+        if (!$record) {
+            return null;
+        }
+
+        if ($allowAdmin && Auth::hasRole('admin', $actor)) {
+            return $record;
+        }
+
+        return $record->isOwnedBy($actor, $ownerColumn) ? $record : null;
+    }
+
+    /**
+     * Fetch a single record by primary key and enforce object-level authorization.
+     * - Unauthenticated / inactive user -> HTTP 401 Unauthorized
+     * - Record does not exist           -> HTTP 404 Not Found
+     * - Record owned by another user    -> HTTP 403 Forbidden (logged as BOLA/IDOR attempt)
+     */
+    public static function findOwnedOrFail(mixed $id, ?object $user = null, ?string $ownerColumn = null, bool $allowAdmin = false): static
+    {
+        $actor = $user ?? Auth::user();
+        if (!$actor || !Auth::isActive($actor)) {
+            Response::renderError(401, 'Authentication required.');
+            exit;
+        }
+
+        if ($id === null || $id === '' || (!is_int($id) && !is_string($id))) {
+            Response::renderError(404, 'The requested resource was not found.');
+            exit;
+        }
+
+        $record = static::find($id);
+        if (!$record) {
+            Response::renderError(404, 'The requested ' . (new \ReflectionClass(static::class))->getShortName() . ' was not found.');
+            exit;
+        }
+
+        if ($allowAdmin && Auth::hasRole('admin', $actor)) {
+            return $record;
+        }
+
+        if (!$record->isOwnedBy($actor, $ownerColumn)) {
+            if (function_exists('log_warning')) {
+                log_warning('Object-level authorization denied (BOLA/IDOR)', [
+                    'model'        => static::class,
+                    'resource_id'  => $id,
+                    'owner_column' => $ownerColumn ?? static::getOwnerColumn(),
+                    'actor_id'     => $actor->id ?? null,
+                    'path'         => Request::uri(),
+                    'ip'           => Request::ip(),
+                ]);
+            }
+            Response::renderError(403, 'Forbidden: You do not have permission to access this resource.');
+            exit;
+        }
+
+        return $record;
+    }
+
+    /**
+     * Update a record ONLY if owned by the specified (or current) user (or admin if $allowAdmin is true).
+     * Strips ownership fields so callers can never transfer/reassign resource ownership.
+     */
+    public static function modifyOwned(mixed $id, array $attributes, ?object $user = null, ?string $ownerColumn = null, bool $allowAdmin = false): bool
+    {
+        $record = static::findOwned($id, $user, $ownerColumn, $allowAdmin);
+        if (!$record) {
+            return false;
+        }
+
+        $col = $ownerColumn ?? static::getOwnerColumn();
+        // Prevent ownership hijacking / reassignment via mass assignment
+        if (!$allowAdmin || !Auth::hasRole('admin', $user ?? Auth::user())) {
+            unset($attributes[$col], $attributes['user_id'], $attributes['account_id'], $attributes['owner_id']);
+        }
+        unset($attributes[static::getPrimaryKey()]);
+
+        $safeAttributes = [];
+        foreach ($attributes as $key => $val) {
+            if ($record->isFillable((string) $key)) {
+                $safeAttributes[$key] = $val;
+            }
+        }
+
+        if (empty($safeAttributes)) {
+            return false;
+        }
+
+        return $record->update($safeAttributes);
+    }
+
+    /**
+     * Delete a record ONLY if owned by the specified (or current) user (or admin if $allowAdmin is true).
+     */
+    public static function destroyOwned(mixed $id, ?object $user = null, ?string $ownerColumn = null, bool $allowAdmin = false): bool
+    {
+        $record = static::findOwned($id, $user, $ownerColumn, $allowAdmin);
+        if (!$record) {
+            return false;
+        }
+
+        return $record->delete();
+    }
+
+    /**
      * Start a new query on the model's table.
      */
     public static function query(): QueryBuilder
@@ -153,7 +325,9 @@ abstract class Model implements ArrayAccess, JsonSerializable
         }
 
         if (empty($this->fillable)) {
-            return true;
+            // Deny high-risk privilege fields by default when a model omits an explicit $fillable allowlist
+            $defaultProtected = ['id', 'role', 'roles', 'is_admin', 'admin', 'permissions', 'is_active'];
+            return !in_array(strtolower($key), $defaultProtected, true);
         }
 
         return in_array($key, $this->fillable, true);

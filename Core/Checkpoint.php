@@ -23,9 +23,14 @@ abstract class Checkpoint
      * @var array<string, string>
      */
     protected static array $registry = [
-        'auth'  => \Checkpoint\AuthCheckpoint::class,
-        'guest' => \Checkpoint\GuestCheckpoint::class,
-        'admin' => \Checkpoint\AdminCheckpoint::class,
+        'auth'     => \Checkpoint\AuthCheckpoint::class,
+        'guest'    => \Checkpoint\GuestCheckpoint::class,
+        'admin'    => \Checkpoint\AdminCheckpoint::class,
+        'csrf'     => \Core\Middlewares\CsrfMiddleware::class,
+        'throttle' => \Core\Middlewares\ThrottleMiddleware::class,
+        'role'     => \Core\Middlewares\RoleMiddleware::class,
+        'json'     => \Core\Middlewares\JsonOnlyMiddleware::class,
+        'https'    => \Core\Middlewares\RequireHttpsMiddleware::class,
     ];
 
     /**
@@ -63,7 +68,8 @@ abstract class Checkpoint
     }
 
     /**
-     * Resolve a checkpoint instance by alias or class name.
+     * Resolve a checkpoint or middleware instance by alias, parameterized alias
+     * (e.g. "throttle:10,60", "role:admin,editor"), class name, or object instance.
      */
     public static function resolve(string|object $checkpoint): Checkpoint
     {
@@ -71,25 +77,59 @@ abstract class Checkpoint
             if ($checkpoint instanceof Checkpoint) {
                 return $checkpoint;
             }
-            throw new Exception("Object of class [" . get_class($checkpoint) . "] must extend Core\\Checkpoint.");
+            throw new Exception("Object of class [" . get_class($checkpoint) . "] must extend Core\\Checkpoint or Core\\Middleware.");
         }
 
-        $alias = strtolower(trim($checkpoint));
-        $className = self::$registry[$alias] ?? $checkpoint;
+        $spec = trim($checkpoint);
+        if ($spec === '') {
+            throw new Exception("Empty checkpoint/middleware specification.");
+        }
 
-        if (!class_exists($className)) {
-            // Check in Checkpoint\ namespace
-            $namespaced = "Checkpoint\\" . ucfirst($checkpoint) . "Checkpoint";
-            if (class_exists($namespaced)) {
-                $className = $namespaced;
-            } else {
-                throw new Exception("Checkpoint [{$checkpoint}] could not be resolved. Class [{$className}] not found.");
+        $rawName = $spec;
+        $params = [];
+        if (str_contains($spec, ':')) {
+            [$rawName, $rawArgs] = explode(':', $spec, 2);
+            $rawName = trim($rawName);
+            $rawArgs = trim($rawArgs);
+            if ($rawArgs !== '') {
+                $params = array_map('trim', explode(',', $rawArgs));
             }
         }
 
-        $instance = new $className();
+        $alias = strtolower($rawName);
+        $className = self::$registry[$alias] ?? $rawName;
+
+        if (!class_exists($className)) {
+            // Only allow safe identifier names when probing Middleware\ and Checkpoint\ namespaces
+            if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $rawName)) {
+                $base = ucfirst($rawName);
+                $candidates = [
+                    "Middleware\\{$base}Middleware",
+                    "Middleware\\{$base}",
+                    "Checkpoint\\{$base}Checkpoint",
+                ];
+
+                $resolved = null;
+                foreach ($candidates as $candidate) {
+                    if (class_exists($candidate)) {
+                        $resolved = $candidate;
+                        break;
+                    }
+                }
+
+                if ($resolved !== null) {
+                    $className = $resolved;
+                } else {
+                    throw new Exception("Checkpoint/Middleware [{$checkpoint}] could not be resolved. Class [{$className}] not found.");
+                }
+            } else {
+                throw new Exception("Checkpoint/Middleware [{$checkpoint}] could not be resolved.");
+            }
+        }
+
+        $instance = empty($params) ? new $className() : new $className(...$params);
         if (!($instance instanceof Checkpoint)) {
-            throw new Exception("Class [{$className}] must extend Core\\Checkpoint.");
+            throw new Exception("Class [{$className}] must extend Core\\Checkpoint or Core\\Middleware.");
         }
 
         return $instance;
@@ -97,7 +137,8 @@ abstract class Checkpoint
 
     /**
      * Run a sequence of checkpoints around an action.
-     * Halts immediately if any checkpoint returns a non-true / blocking response.
+     * Strict fail-closed policy: ONLY boolean `true` allows passage.
+     * Any other return value (false, null, string, int, etc.) halts execution with 403 Forbidden.
      */
     public static function run(array $checkpoints, callable $action): mixed
     {
@@ -110,15 +151,10 @@ abstract class Checkpoint
 
             $status = $instance->enter();
 
-            // If checkpoint returned false or null, halt execution (strict deny by default)
-            if ($status === false || $status === null) {
+            // Strict deny-by-default: ONLY exact boolean true allows passage
+            if ($status !== true) {
                 Response::renderError(403, 'Forbidden');
                 return null;
-            }
-
-            // If checkpoint returned a redirect string, Response object, or HTML string
-            if ($status !== true) {
-                return $status;
             }
         }
 

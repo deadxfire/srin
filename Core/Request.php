@@ -10,11 +10,25 @@ class Request
      */
     public static function uri(): string
     {
-        $uri = $_SERVER['REQUEST_URI'] ?? '/';
+        $uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
+        if (str_contains($uri, "\0")) {
+            return '/';
+        }
+
         $position = strpos($uri, '?');
         if ($position !== false) {
             $uri = substr($uri, 0, $position);
         }
+
+        // Decode percent-encoded characters so /%61dmin cannot bypass route or access checks
+        $decoded = rawurldecode($uri);
+        if (str_contains($decoded, "\0")) {
+            return '/';
+        }
+        $uri = str_replace('\\', '/', $decoded);
+
+        // Collapse consecutive slashes (e.g. //admin/users -> /admin/users)
+        $uri = preg_replace('#/+#', '/', $uri) ?? '/';
 
         // Auto-detect and strip subdirectory if deployed in a subfolder
         $scriptName = $_SERVER['SCRIPT_NAME'] ?? '';
@@ -195,15 +209,12 @@ class Request
     }
 
     /**
-     * Get the client IP address (sanitized).
+     * Retrieve configured trusted reverse proxy IPs.
+     *
+     * @return array<int, string>
      */
-    public static function ip(): string
+    protected static function trustedProxies(): array
     {
-        $remoteAddr = trim((string) ($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'));
-        if (!filter_var($remoteAddr, FILTER_VALIDATE_IP)) {
-            $remoteAddr = '127.0.0.1';
-        }
-
         $rawTrusted = '';
         if (function_exists('config')) {
             $rawTrusted = config('app.trusted_proxies', '');
@@ -215,12 +226,56 @@ class Request
             $rawTrusted = $_SERVER['APP_TRUSTED_PROXIES'];
         }
 
-        $trustedProxies = [];
         if (is_array($rawTrusted)) {
-            $trustedProxies = array_filter(array_map('trim', $rawTrusted));
-        } elseif (is_string($rawTrusted) && $rawTrusted !== '') {
-            $trustedProxies = array_filter(array_map('trim', explode(',', $rawTrusted)));
+            return array_values(array_filter(array_map('trim', $rawTrusted)));
         }
+        if (is_string($rawTrusted) && $rawTrusted !== '') {
+            return array_values(array_filter(array_map('trim', explode(',', $rawTrusted))));
+        }
+
+        return [];
+    }
+
+    /**
+     * Determine whether the current request arrived over HTTPS.
+     * Only trusts X-Forwarded-Proto / X-Forwarded-SSL from configured APP_TRUSTED_PROXIES.
+     */
+    public static function isSecure(): bool
+    {
+        if (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off') {
+            return true;
+        }
+
+        if (!empty($_SERVER['SERVER_PORT']) && (int) $_SERVER['SERVER_PORT'] === 443) {
+            return true;
+        }
+
+        $remoteAddr = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+        $trustedProxies = self::trustedProxies();
+
+        if ($remoteAddr !== '' && !empty($trustedProxies) && in_array($remoteAddr, $trustedProxies, true)) {
+            if (!empty($_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower(trim((string) $_SERVER['HTTP_X_FORWARDED_PROTO'])) === 'https') {
+                return true;
+            }
+            if (!empty($_SERVER['HTTP_X_FORWARDED_SSL']) && strtolower(trim((string) $_SERVER['HTTP_X_FORWARDED_SSL'])) === 'on') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Get the client IP address (sanitized).
+     */
+    public static function ip(): string
+    {
+        $remoteAddr = trim((string) ($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'));
+        if (!filter_var($remoteAddr, FILTER_VALIDATE_IP)) {
+            $remoteAddr = '127.0.0.1';
+        }
+
+        $trustedProxies = self::trustedProxies();
 
         // Only trust X-Forwarded-For if REMOTE_ADDR (the immediate peer) is listed in APP_TRUSTED_PROXIES
         if (!empty($trustedProxies) && in_array($remoteAddr, $trustedProxies, true)) {

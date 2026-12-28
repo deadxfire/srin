@@ -183,8 +183,10 @@ class Migrator
             $tables = Database::select("SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'");
             if (!empty($tables)) {
                 foreach ($tables as $t) {
-                    $tableName = reset($t);
-                    Database::statement("DROP TABLE IF EXISTS \"{$tableName}\" CASCADE;");
+                    $tableName = preg_replace('/[^a-zA-Z0-9_]/', '', (string) reset($t));
+                    if ($tableName !== '') {
+                        Database::statement("DROP TABLE IF EXISTS \"{$tableName}\" CASCADE;");
+                    }
                 }
             }
         } else {

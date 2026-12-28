@@ -148,8 +148,8 @@ class Database
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         ]);
 
-        if (!empty($config['schema'])) {
-            $pdo->exec("SET search_path TO {$config['schema']}");
+        if (!empty($config['schema']) && preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', (string) $config['schema'])) {
+            $pdo->exec('SET search_path TO "' . $config['schema'] . '"');
         }
 
         return $pdo;

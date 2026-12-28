@@ -48,14 +48,14 @@ use Core\Link;
 // 1. ACTIVE APPLICATION ROUTE LINKS
 // ============================================================================
 
-// Default Welcome Page (Pages/welcome.srin.php)
+// Default Welcome Page (Pages/welcome.srin.php) — explicitly public
 getlink('/', function() {
     return view('welcome', [
         'title' => 'Welcome to Srin Engine - Developed by Arindam Makar'
     ]);
-})->name('home');
+})->name('home')->public();
 
-// API Health / Status Endpoint
+// API Health / Status Endpoint — explicitly public
 getlink('/api/status', function() {
     json([
         'status' => 'online',
@@ -64,7 +64,7 @@ getlink('/api/status', function() {
         'github' => 'https://github.com/deadxfire',
         'timestamp' => time(),
     ]);
-})->name('api.status');
+})->name('api.status')->public();
 
 
 // ============================================================================
@@ -101,25 +101,39 @@ getlink('/api/status', function() {
 
 
 // ============================================================================
-// 3. EXAMPLES: CHECKPOINTS & ACCESS GATES
+// 3. EXAMPLES: CHECKPOINTS & ACCESS GATES (DENY-BY-DEFAULT)
 // ============================================================================
 
-// Attach single or multiple checkpoints (e.g. 'auth', 'admin', 'guest')
+// Every route MUST declare ->public(), ->checkpoint(...), or ->role(...).
+// Routes without an explicit policy fail closed with HTTP 403 Forbidden.
+// getlink('/about', 'HomeController@about')->name('about')->public();
 // getlink('/dashboard', 'DashboardController@index')->name('dashboard')->checkpoint('auth');
 // getlink('/admin/settings', 'AdminController@settings')->name('admin.settings')->checkpoint(['auth', 'admin']);
+// getlink('/editor/posts', 'PostController@index')->name('editor.posts')->role(['admin', 'editor']);
+// postlink('/api/orders', 'OrderController@store')->name('api.orders.store')->middleware(['auth', 'json', 'throttle:30,60']);
+// postlink('/contact', 'ContactController@send')->name('contact.send')->public()->middleware(['csrf', 'throttle:5,60']);
 
 
 // ============================================================================
 // 4. EXAMPLES: ROUTE LINK GROUPS (PREFIX + CHECKPOINTS)
 // ============================================================================
 
-// Group sharing URL prefix and authentication checkpoint
-// grouplink(['prefix' => '/admin', 'checkpoint' => 'auth'], function () {
+// Group sharing URL prefix and BOTH authentication and admin authorization checkpoints
+// grouplink(['prefix' => '/admin', 'checkpoint' => ['auth', 'admin']], function () {
 //     getlink('/', 'AdminController@dashboard')->name('admin.home');
 //     getlink('/users', 'AdminController@users')->name('admin.users');
 //     postlink('/users', 'AdminController@createUser')->name('admin.users.create');
 //     putlink('/users/{id}', 'AdminController@updateUser')->name('admin.users.update');
 //     deletelink('/users/{id}', 'AdminController@deleteUser')->name('admin.users.delete');
+// });
+//
+// Object-level authorization (BOLA/IDOR) example for user-owned resources:
+// grouplink(['prefix' => '/api', 'checkpoint' => 'auth'], function () {
+//     getlink('/orders', 'OrderController@index')->name('orders.index');           // Use Order::forUser()->get()
+//     getlink('/orders/{id}', 'OrderController@show')->name('orders.show');        // Use $this->findOwnedOrFail(Order::class, $id)
+//     putlink('/orders/{id}', 'OrderController@update')->name('orders.update');    // Use Order::modifyOwned($id, $data)
+//     deletelink('/orders/{id}', 'OrderController@destroy')->name('orders.delete');// Use Order::destroyOwned($id)
+//     getlink('/documents/{id}', 'DocumentController@show')->name('docs.show');    // Use $this->findOwnedOrFail(Document::class, $id)
 // });
 
 

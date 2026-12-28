@@ -1,0 +1,49 @@
+title = "Srin Engine Gitleaks Secret Scanning Configuration"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "srin-app-key"
+description = "Srin Engine base64 APP_KEY secret"
+regex = '''(?i)\bAPP_KEY\s*=\s*["']?(base64:[A-Za-z0-9+/=]{20,})["']?'''
+secretGroup = 1
+keywords = ["APP_KEY"]
+
+[[rules]]
+id = "srin-auth-pepper"
+description = "Srin Engine AUTH_PEPPER cryptographic pepper"
+regex = '''(?i)\bAUTH_PEPPER\s*=\s*["']?([^\s"'#;]{8,})["']?'''
+secretGroup = 1
+keywords = ["AUTH_PEPPER"]
+
+[[rules]]
+id = "srin-mail-password"
+description = "Srin Engine SMTP MAIL_PASSWORD"
+regex = '''(?i)\bMAIL_PASSWORD\s*=\s*["']?([^\s"'#;]{6,})["']?'''
+secretGroup = 1
+keywords = ["MAIL_PASSWORD"]
+
+[[rules]]
+id = "srin-db-password"
+description = "Srin Engine DB_PASSWORD"
+regex = '''(?i)\bDB_PASSWORD\s*=\s*["']?([^\s"'#;]{4,})["']?'''
+secretGroup = 1
+keywords = ["DB_PASSWORD"]
+
+[allowlist]
+description = "Ignore example templates, documentation placeholders, and scanner definitions"
+paths = [
+    '''^\.env\.example$''',
+    '''^\.gitleaks\.toml$''',
+    '''^Core/SecretScanner\.php$''',
+    '''^Core/Log\.php$''',
+    '''^Others/phpmailer/''',
+    '''^Others/composer/''',
+    '''^Others/cache/''',
+]
+regexes = [
+    '''(?i)^(your_|example|dummy|placeholder|change_?me|secret$|secret_[a-z_]+$|password$)''',
+    '''(?i)your_app_password''',
+    '''(?i)your_email@gmail\.com''',
+]

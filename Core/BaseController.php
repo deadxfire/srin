@@ -177,11 +177,35 @@ class BaseController
     }
 
     /**
-     * Move an uploaded file safely to target directory (defaults to assets/uploads).
-     * Generates a collision-resistant filename and validates extensions.
+     * Move an uploaded file safely into isolated, non-executable storage (defaults to assets/uploads).
+     * Validates filename, real disk size, magic-byte signature, MIME type, and malware/polyglot checks.
+     * Note: For sensitive/user-private files (documents, invoices, attachments), prefer storePrivateFile().
      * Returns the relative path on success, or null on failure.
      */
     protected function storeFile(string $key, string $destinationDir = 'assets/uploads', array $allowedExtensions = [], ?int $maxBytes = null): ?string
+    {
+        return $this->persistUploadedFile($key, $destinationDir, $allowedExtensions, $maxBytes, false);
+    }
+
+    /**
+     * Store an uploaded file inside isolated, non-executable private storage (storage/uploads/...).
+     * Files stored here CANNOT be accessed directly via HTTP and must be streamed via
+     * $this->downloadPrivate() with server-side authentication and ownership checks.
+     */
+    protected function storePrivateFile(string $key, string $subDir = 'uploads', array $allowedExtensions = [], ?int $maxBytes = null): ?string
+    {
+        $cleanSub = trim(str_replace('\\', '/', $subDir), '/');
+        if (str_starts_with($cleanSub, 'storage/')) {
+            $cleanSub = substr($cleanSub, 8);
+        }
+        $destinationDir = 'storage/' . ($cleanSub !== '' ? $cleanSub : 'uploads');
+        return $this->persistUploadedFile($key, $destinationDir, $allowedExtensions, $maxBytes, true);
+    }
+
+    /**
+     * Shared validated upload persistence pipeline using Core\FileGuard.
+     */
+    private function persistUploadedFile(string $key, string $destinationDir, array $allowedExtensions, ?int $maxBytes, bool $isPrivate): ?string
     {
         if (!$this->hasFile($key)) {
             return null;
@@ -192,62 +216,39 @@ class BaseController
             return null;
         }
 
-        $originalName = (string) ($file['name'] ?? '');
-        $ext = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
-
-        // Extensions that must never be stored, even if the caller allows them
-        // (server-side code, handlers/config overrides, and script-bearing formats).
-        $forbidden = [
-            'php', 'php2', 'php3', 'php4', 'php5', 'php6', 'php7', 'php8', 'phtml', 'pht', 'phps', 'phar',
-            'inc', 'cgi', 'pl', 'py', 'rb', 'sh', 'bash', 'asp', 'aspx', 'jsp', 'exe', 'dll', 'bat', 'cmd',
-            'htaccess', 'htpasswd', 'ini', 'user', 'shtml', 'html', 'htm', 'xhtml', 'js', 'mjs',
-        ];
-
-        // Check EVERY dot-separated part of the client name (e.g. "shell.php.jpg").
-        foreach (explode('.', strtolower(basename($originalName))) as $part) {
-            if (in_array($part, $forbidden, true)) {
-                return null;
-            }
-        }
-
-        // Safe default allowlist when the caller does not supply one.
-        $allowed = !empty($allowedExtensions)
-            ? array_map('strtolower', $allowedExtensions)
-            : ['jpg', 'jpeg', 'png', 'gif', 'webp', 'pdf', 'txt', 'csv'];
-        $allowed = array_values(array_diff($allowed, $forbidden));
-
-        if ($ext === '' || !in_array($ext, $allowed, true)) {
-            return null;
-        }
-
-        // Size limit.
-        $limit = $maxBytes ?? (int) config('app.upload_max_bytes', 5 * 1024 * 1024);
-        $size = (int) ($file['size'] ?? 0);
-        if ($size <= 0 || $size > $limit) {
-            return null;
-        }
-
         if (!is_uploaded_file($file['tmp_name'])) {
             return null;
         }
 
-        // Content must match the claimed type for images.
-        if (in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp'], true)
-            && @getimagesize($file['tmp_name']) === false) {
+        $originalName = (string) ($file['name'] ?? '');
+        $validation = FileGuard::validateUpload($file['tmp_name'], $originalName, $allowedExtensions, $maxBytes);
+        if (!$validation['valid']) {
             return null;
         }
+        $ext = $validation['ext'];
 
-        // Destination: reject any traversal segment outright (no "clean up and continue").
+        // Destination: reject traversal segments and protected core directories outright.
         $baseDir = realpath(dirname(__DIR__));
         $normalized = trim(str_replace('\\', '/', $destinationDir), '/');
-        foreach (explode('/', $normalized) as $segment) {
-            if ($segment === '' || $segment === '.' || $segment === '..') {
+        $segments = explode('/', $normalized);
+        $blockedRoots = ['core', 'config', 'controller', 'model', 'checkpoint', 'middleware', 'command', 'routes', 'pages', 'others', 'database', 'tests'];
+        if (!$isPrivate) {
+            $blockedRoots[] = 'storage';
+        }
+        if (empty($segments) || in_array(strtolower($segments[0]), $blockedRoots, true)) {
+            return null;
+        }
+        if ($isPrivate && strtolower($segments[0]) !== 'storage') {
+            return null;
+        }
+        foreach ($segments as $segment) {
+            if ($segment === '' || $segment === '.' || $segment === '..' || str_starts_with($segment, '.')) {
                 return null;
             }
         }
         $targetPath = $baseDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $normalized);
 
-        if (!is_dir($targetPath) && !mkdir($targetPath, 0755, true) && !is_dir($targetPath)) {
+        if (!FileGuard::ensureProtectedDirectory($targetPath, $isPrivate)) {
             return null;
         }
 
@@ -256,26 +257,11 @@ class BaseController
             return null;
         }
 
-        // Defence in depth: make sure the upload directory can never execute scripts.
-        $guard = $realTarget . DIRECTORY_SEPARATOR . '.htaccess';
-        if (!file_exists($guard)) {
-            @file_put_contents($guard, "# Auto-generated: uploads must never execute\n"
-                . "<IfModule mod_php.c>\n    php_flag engine off\n</IfModule>\n"
-                . "<IfModule mod_php7.c>\n    php_flag engine off\n</IfModule>\n"
-                . "<FilesMatch \"(?i)\\.(php[0-9s]?|phtml|phar|pht|cgi|pl|py|sh)$\">\n"
-                . "    <IfModule mod_authz_core.c>\n        Require all denied\n    </IfModule>\n"
-                . "    <IfModule !mod_authz_core.c>\n        Order allow,deny\n        Deny from all\n    </IfModule>\n"
-                . "</FilesMatch>\n"
-                . "Options -ExecCGI -Indexes\n"
-                . "RemoveHandler .php .phtml .phar\n"
-                . "Header set X-Content-Type-Options \"nosniff\"\n");
-        }
-
         $safeName = bin2hex(random_bytes(16)) . '.' . $ext;
         $destination = $realTarget . DIRECTORY_SEPARATOR . $safeName;
 
         if (move_uploaded_file($file['tmp_name'], $destination)) {
-            @chmod($destination, 0644);
+            @chmod($destination, $isPrivate ? 0640 : 0644);
             return $normalized . '/' . $safeName;
         }
 
@@ -315,18 +301,121 @@ class BaseController
     }
 
     /**
-     * Require visitor to be authenticated, or redirect to login.
+     * Require visitor to be authenticated, or return 401 JSON (API/AJAX) / redirect to login.
      */
     protected function requireAuth(?string $redirectRoute = null): object
     {
         $user = Auth::user();
         if (!$user) {
-            $route = $redirectRoute ?? (function_exists('config') ? config('auth.login_route', 'auth.login') : 'auth.login');
+            if (Response::expectsJson()) {
+                Response::renderError(401, 'Authentication required.');
+                exit;
+            }
+            $route = $redirectRoute ?? (function_exists('config') ? (string) config('auth.login_route', 'auth.login') : 'auth.login');
+            $fallbackUrl = function_exists('config') ? (string) config('auth.login_url', '/login') : '/login';
             $this->flashError('Please sign in to access this page.');
-            $this->redirectToRoute($route);
+            try {
+                $this->redirectToRoute($route);
+            } catch (\Throwable) {
+                $this->redirect($fallbackUrl);
+            }
             exit;
         }
         return $user;
+    }
+
+    /**
+     * Require visitor to be authenticated AND hold one of the specified roles.
+     * Returns 401 if unauthenticated, 403 Forbidden if role check fails.
+     */
+    protected function requireRole(string|array $roles, ?string $message = null): object
+    {
+        $user = $this->requireAuth();
+        if (!Auth::hasRole($roles, $user)) {
+            $this->abort(403, $message ?? 'Forbidden: insufficient permissions.');
+            exit;
+        }
+        return $user;
+    }
+
+    /**
+     * Require visitor to be an authenticated administrator.
+     */
+    protected function requireAdmin(): object
+    {
+        return $this->requireRole('admin', 'Forbidden: Administrator privileges required.');
+    }
+
+    /**
+     * Enforce an explicit server-side authorization condition (fail-closed 403).
+     */
+    protected function authorize(bool $allowed, string $message = 'Forbidden: You do not have permission to perform this action.'): void
+    {
+        if (!$allowed) {
+            $this->abort(403, $message);
+            exit;
+        }
+    }
+
+    /**
+     * Prevent Broken Object Level Authorization (IDOR): ensure the authenticated user owns the resource.
+     * Automatically respects Model::getOwnerColumn() when a Core\Model instance is passed.
+     * Optionally allows administrators when $allowAdmin is true.
+     */
+    protected function authorizeOwner(object|array $resource, ?string $ownerColumn = null, bool $allowAdmin = false): object
+    {
+        $user = $this->requireAuth();
+        if ($allowAdmin && Auth::hasRole('admin', $user)) {
+            return $user;
+        }
+
+        $col = $ownerColumn ?? ($resource instanceof Model ? $resource::getOwnerColumn() : 'user_id');
+        $ownerId = is_array($resource) ? ($resource[$col] ?? null) : ($resource->{$col} ?? null);
+        $userId = $user->id ?? null;
+
+        if ($ownerId === null || $ownerId === '' || $userId === null || $userId === '' || (string) $ownerId !== (string) $userId) {
+            if (function_exists('log_warning')) {
+                log_warning('Object-level authorization denied (BOLA/IDOR)', [
+                    'owner_column' => $col,
+                    'actor_id'     => $userId,
+                    'path'         => Request::uri(),
+                    'ip'           => Request::ip(),
+                ]);
+            }
+            $this->abort(403, 'Forbidden: You do not have permission to access this resource.');
+            exit;
+        }
+
+        return $user;
+    }
+
+    /**
+     * Load a model record by identifier and enforce server-side object-level ownership.
+     * Returns 401 if unauthenticated, 404 if missing, 403 if owned by another account.
+     *
+     * Example:
+     *   $order = $this->findOwnedOrFail(\Model\Order::class, $orderId);
+     */
+    protected function findOwnedOrFail(string $modelClass, mixed $id, ?string $ownerColumn = null, bool $allowAdmin = false): Model
+    {
+        $user = $this->requireAuth();
+
+        if (!class_exists($modelClass) || !is_subclass_of($modelClass, Model::class)) {
+            throw new \InvalidArgumentException("Model class [{$modelClass}] must extend Core\\Model.");
+        }
+
+        return $modelClass::findOwnedOrFail($id, $user, $ownerColumn, $allowAdmin);
+    }
+
+    /**
+     * Strip ownership and identity fields from request input arrays before saving.
+     */
+    protected function stripOwnerFields(array $data, array $fields = ['id', 'user_id', 'account_id', 'owner_id']): array
+    {
+        foreach ($fields as $field) {
+            unset($data[$field]);
+        }
+        return $data;
     }
 
     /**
@@ -335,8 +424,13 @@ class BaseController
     protected function requireGuest(?string $redirectRoute = null): void
     {
         if (Auth::check()) {
-            $route = $redirectRoute ?? (function_exists('config') ? config('auth.home_route', 'home') : 'home');
-            $this->redirectToRoute($route);
+            $route = $redirectRoute ?? (function_exists('config') ? (string) config('auth.home_route', 'home') : 'home');
+            $fallbackUrl = function_exists('config') ? (string) config('auth.home_url', '/') : '/';
+            try {
+                $this->redirectToRoute($route);
+            } catch (\Throwable) {
+                $this->redirect($fallbackUrl);
+            }
             exit;
         }
     }
@@ -484,6 +578,12 @@ class BaseController
                 // If not required and empty, skip remaining validations
                 if ($value === '' || $value === null) {
                     continue;
+                }
+
+                // Reject non-scalar values on string/scalar rules to prevent type-confusion warnings
+                if (!is_scalar($value) && in_array(explode(':', $rule)[0], ['email', 'numeric', 'url', 'min', 'max', 'alpha', 'alphanumeric', 'in'], true)) {
+                    $errors[$field] = ucfirst(str_replace('_', ' ', $field)) . ' must be a valid value.';
+                    break;
                 }
 
                 // email
@@ -712,5 +812,19 @@ class BaseController
     protected function download(string $assetPath, ?string $downloadName = null): void
     {
         Response::download($assetPath, $downloadName);
+    }
+
+    /**
+     * Download a private file from isolated storage/ directory with mandatory
+     * server-side authentication and optional authorization callback (e.g. ownership check).
+     */
+    protected function downloadPrivate(string $storagePath, ?string $downloadName = null, ?callable $authorizer = null): void
+    {
+        $this->requireAuth();
+        if ($authorizer !== null && $authorizer() !== true) {
+            $this->abort(403, 'Forbidden: You do not have permission to download this file.');
+            exit;
+        }
+        Response::downloadPrivate($storagePath, $downloadName);
     }
 }

@@ -17,10 +17,14 @@ AddDefaultCharset UTF-8
     Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()"
     Header always set Referrer-Policy "strict-origin-when-cross-origin"
     Header unset X-Powered-By
+    # Prevent direct SVG assets from ever executing embedded scripts
+    <FilesMatch "(?i)\.svgz?$">
+        Header always set Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    </FilesMatch>
 </IfModule>
 
-# 3b. Deny access to sensitive files: dotfiles, env/db/log/lock/sql files, composer.*, CLI tool
-<FilesMatch "(?i)(^\.|\.(env|sqlite[0-9]?|db|log|lock|sql|bak|ini|dist|example|yml|yaml)$|^composer\..+$|^srin$)">
+# 3b. Deny access to sensitive files: dotfiles, env/db/log/key/lock/sql files, composer.*, CLI tool
+<FilesMatch "(?i)(^\.|\.(env|sqlite[0-9]?|db|log|lock|sql|bak|ini|dist|example|yml|yaml|toml|pem|key|p12|pfx|crt|cer|csr|jks|kdbx)$|^composer\..+$|^srin$)">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>
@@ -50,8 +54,11 @@ ErrorDocument 404 /index.php
     RewriteEngine On
     RewriteBase /
 
+    # Block direct HTTP access to hidden files/directories (e.g. .git/, .env) except /.well-known/
+    RewriteRule (^|/)\.(?!well-known/) - [F,L,NC]
+
     # Block direct HTTP access to sensitive core directories, CLI tool, and config files
-    RewriteRule ^(\.env(?:\..*)?$|composer\..+$|database/|Others/logs/|Config/|Core/|Model/|Controller/|Pages/|Others/|srin$) - [F,L,NC]
+    RewriteRule ^(\.env(?:\..*)?$|composer\..+$|database/|storage/|Others/|Config/|Core/|Model/|Controller/|Checkpoint/|Middleware/|Command/|Routes/|Pages/|tests/|srin(?:\.bat|\.php)?$) - [F,L,NC]
 
     # Block server-side script types and dotfiles under assets/ (route them to the 404 handler)
     RewriteCond %{REQUEST_URI} ^/?assets/ [NC]

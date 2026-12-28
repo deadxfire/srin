@@ -22,7 +22,7 @@
         .data-table { width: 100%; border-collapse: collapse; margin: 24px 0; font-size: 14px; }
         .data-table td { padding: 10px 14px; border-bottom: 1px solid #e2e8f0; }
         .data-table td.label { font-weight: 600; color: #64748b; width: 35%; background-color: #f8fafc; }
-        .data-table td.value { color: #0f172a; }
+        .data-table td.value { color: #0f172a; white-space: pre-line; }
         .note { font-size: 13px; color: #64748b; margin-top: 24px; padding-top: 16px; border-top: 1px dashed #e2e8f0; }
         .footer { background-color: #f8fafc; padding: 24px 40px; text-align: center; font-size: 13px; color: #94a3b8; border-top: 1px solid #e2e8f0; }
         .footer a { color: #0284c7; text-decoration: none; }
@@ -51,7 +51,7 @@
                     <p class="greeting">Hello [[ $name ?? 'Valued Customer' ]],</p>
 
                     [if !empty($message)]
-                        <p>[[ $message ]]</p>
+                        <p style="white-space: pre-line;">[[ $message ]]</p>
                     [ifend]
 
                     [if !empty($highlight)]
@@ -76,7 +76,7 @@
                     <!-- Call to Action Button (if provided) -->
                     [if !empty($action_url)]
                         <div class="btn-container">
-                            <a href="[[ $action_url ]]" class="btn" target="_blank">
+                            <a href="[[ e_url($action_url) ]]" class="btn" target="_blank" rel="noopener noreferrer">
                                 [[ $action_text ?? 'View Details' ]]
                             </a>
                         </div>

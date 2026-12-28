@@ -122,6 +122,7 @@ class View
         }
 
         // 2. Detect title directive: [title '...'] or dynamic [title $post->title . ' - SrinBlog']
+        $titleSection = null;
         if (preg_match('/^\s*\[title\s+(.+?)\]\r?\n?/mi', $rawContent, $titleMatch)) {
             $rawTitle = trim($titleMatch[1] ?? '');
             $rawContent = preg_replace('/^\s*\[title\s+(.+?)\]\r?\n?/mi', '', $rawContent, 1);
@@ -137,11 +138,15 @@ class View
                     $data['title'] = trim($rawTitle, '\'"');
                 }
             }
-            $sections['title'] = $data['title'];
+            $titleSection = htmlspecialchars((string) $data['title'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         }
 
         // 3. Extract named content sections: [block 'name']...[blockend] or [/block]
         [$rawContent, $sections] = self::extractSections($rawContent, $data);
+
+        if ($titleSection !== null && empty($sections['title'])) {
+            $sections['title'] = $titleSection;
+        }
 
         // If child page defined a [block 'title'], set $data['title'] automatically
         if (!empty($sections['title']) && empty($data['title'])) {
@@ -162,10 +167,40 @@ class View
         $layoutToUse = $layout ?? ($data['layout'] ?? null);
 
         if ($layoutToUse) {
-            return self::renderLayout($layoutToUse, $body, $data, $sections);
+            $rendered = self::renderLayout($layoutToUse, $body, $data, $sections);
+            return self::injectDefaultFavicon($rendered);
         }
 
-        return $body;
+        return self::injectDefaultFavicon($body);
+    }
+
+    /**
+     * Automatically inject the default Srin light-logo favicon into full HTML documents
+     * when the page/layout does not declare its own favicon <link> tag.
+     * If the user provided any favicon (rel="icon", rel="shortcut icon", rel="apple-touch-icon", etc.),
+     * the HTML is returned completely unchanged so the user's favicon takes precedence.
+     */
+    public static function injectDefaultFavicon(string $html): string
+    {
+        if (stripos($html, '</head>') === false) {
+            return $html;
+        }
+
+        // Only inspect inside the <head>...</head> region
+        if (preg_match('/<head\b[^>]*>(.*?)<\/head>/is', $html, $headMatch, PREG_OFFSET_CAPTURE)) {
+            $headContent = $headMatch[1][0];
+            if (preg_match('/<link\b[^>]*\brel\s*=\s*(?:["\'][^"\']*\bicon\b[^"\']*["\']|[^\s>]*\bicon\b[^\s>]*)/i', $headContent)) {
+                return $html;
+            }
+        }
+
+        $svgUrl = Security::escapeUrl(function_exists('asset') ? asset('/favicon.svg') : '/assets/favicon.svg', '/assets/favicon.svg');
+        $icoUrl = Security::escapeUrl(function_exists('asset') ? asset('/favicon.ico') : '/assets/favicon.ico', '/assets/favicon.ico');
+
+        $tags = "    <link rel=\"icon\" type=\"image/svg+xml\" href=\"{$svgUrl}\">\n"
+            . "    <link rel=\"alternate icon\" href=\"{$icoUrl}\">\n";
+
+        return preg_replace('/<\/head>/i', $tags . '</head>', $html, 1) ?? $html;
     }
 
     /**
@@ -509,10 +544,10 @@ class View
                                     $result .= '[[ ]]';
                                 } else {
                                     $expr = rtrim($expr, ';');
-                                    if (preg_match('/^(?:csrf_field|honeypot_field)\s*\(.*?\)$/i', $expr)) {
+                                    if (preg_match('/^(?:csrf_field|honeypot_field)\s*\(\s*\)$/i', $expr)) {
                                         $result .= "<?= {$expr} ?>";
                                     } else {
-                                        $result .= "<?= htmlspecialchars((string)({$expr}), ENT_QUOTES, 'UTF-8') ?>";
+                                        $result .= "<?= htmlspecialchars((string)({$expr}), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>";
                                     }
                                 }
                                 $i = $j + 2;
@@ -584,12 +619,20 @@ class View
             $template
         );
 
+        // Safe Sanitized HTML: [safe $html] or [clean $html]
+        $template = preg_replace_callback('/\[(?:safe|clean)\s+(.+?)\]/i', function ($m) {
+            $expr = trim($m[1] ?? '');
+            return "<?= \\Core\\Security::sanitizeHtml((string)({$expr})) ?>";
+        }, $template);
+
         // Flash: [flash 'key']
         $template = preg_replace_callback(
             '/\[flash\s+[\'"]([^\'"]+)[\'"]\s*\]/i',
             function ($m) {
-                $key = addslashes(trim($m[1] ?? ''));
-                return "<?php if (\$flashMsg = flash('{$key}')): ?><div class=\"alert alert-{$key}\"><?= htmlspecialchars(\$flashMsg, ENT_QUOTES, 'UTF-8') ?></div><?php endif; ?>";
+                $rawKey = trim($m[1] ?? '');
+                $classKey = preg_replace('/[^a-zA-Z0-9_-]/', '', $rawKey);
+                $phpKey = var_export($rawKey, true);
+                return "<?php if (\$flashMsg = flash({$phpKey})): ?><div class=\"alert alert-{$classKey}\"><?= htmlspecialchars(\$flashMsg, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div><?php endif; ?>";
             },
             $template
         );

@@ -50,9 +50,55 @@ class Auth
      */
     protected static function startSession(): void
     {
-        if (session_status() === PHP_SESSION_NONE) {
+        if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
             session_start();
         }
+    }
+
+    /**
+     * Check whether an account model instance is active (defaults to true if no is_active field exists).
+     */
+    public static function isActive(object $user): bool
+    {
+        if (method_exists($user, 'isActive')) {
+            return (bool) $user->isActive();
+        }
+        $active = $user->is_active ?? null;
+        if ($active === null) {
+            return true;
+        }
+        return filter_var($active, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? (bool) $active;
+    }
+
+    /**
+     * Check whether the currently authenticated user (or supplied user) has one of the required roles.
+     */
+    public static function hasRole(string|array $roles, ?object $user = null): bool
+    {
+        $user = $user ?? self::user();
+        if (!$user || !self::isActive($user)) {
+            return false;
+        }
+
+        $roleList = is_array($roles) ? $roles : [$roles];
+        foreach ($roleList as $role) {
+            if (!is_string($role) || trim($role) === '') {
+                continue;
+            }
+            $normalized = strtolower(trim($role));
+
+            if ($normalized === 'admin' && method_exists($user, 'isAdmin') && $user->isAdmin()) {
+                return true;
+            }
+            if (method_exists($user, 'hasRole') && $user->hasRole($normalized)) {
+                return true;
+            }
+            if (isset($user->role) && is_string($user->role) && strtolower(trim($user->role)) === $normalized) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -118,7 +164,10 @@ class Auth
         $sessionKey = self::getSessionKey();
         $userId = $_SESSION[$sessionKey] ?? null;
 
-        if (!$userId) {
+        if (!$userId || (!is_int($userId) && !is_string($userId))) {
+            if ($userId !== null) {
+                self::logout();
+            }
             return null;
         }
 
@@ -129,12 +178,12 @@ class Auth
 
         // Retrieve user via Active Record
         $user = method_exists($modelClass, 'find') ? $modelClass::find($userId) : null;
-        if ($user) {
+        if ($user && self::isActive($user)) {
             self::$cachedUser = $user;
             return $user;
         }
 
-        // Session ID refers to deleted record -> clean up
+        // Session ID refers to deleted or deactivated record -> clean up
         self::logout();
         return null;
     }
@@ -188,6 +237,9 @@ class Auth
             $_SESSION[$sessionKey] = $primaryKey;
         }
 
+        // Rotate CSRF token on authentication to prevent pre-login CSRF token reuse
+        Security::regenerateCsrfToken();
+
         self::$cachedUser = $user;
     }
 
@@ -222,7 +274,7 @@ class Auth
 
         if (is_array($credentials)) {
             foreach ($credentials as $col => $val) {
-                if (!is_string($col) || (!is_scalar($val) && $val !== null)) {
+                if (!is_string($col) || !preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $col) || (!is_scalar($val) && $val !== null)) {
                     return false;
                 }
             }
@@ -235,10 +287,21 @@ class Auth
                 unset($credentials['password']);
             }
 
+            // Require at least one non-null identifier criterion to prevent matching first row in DB
+            if (empty($credentials)) {
+                return false;
+            }
+
             foreach ($credentials as $col => $val) {
+                if ($val === null || (is_string($val) && trim($val) === '')) {
+                    return false;
+                }
                 $query->where($col, $val);
             }
         } elseif (is_scalar($credentials)) {
+            if (trim((string) $credentials) === '') {
+                return false;
+            }
             if ($password !== null && !is_scalar($password)) {
                 return false;
             }
@@ -255,15 +318,20 @@ class Auth
         $user = $query->first();
 
         if (!$user || $plainPassword === null) {
-            // Timing equalization against user enumeration: spend equivalent work (password_hash) before returning false
+            // Timing equalization against user enumeration: execute same verify path against a valid dummy hash
             $dummyPwd = ($plainPassword !== null && is_scalar($plainPassword)) ? (string) $plainPassword : '__srin_auth_timing_equalization__';
-            self::hash($dummyPwd);
+            self::verify($dummyPwd, self::getDummyHash());
             return false;
         }
 
         $storedHash = (string) ($user->{$passwordCol} ?? '');
 
         if (self::verify((string) $plainPassword, $storedHash)) {
+            // Deny deactivated/suspended accounts even with valid password
+            if (!self::isActive($user)) {
+                return false;
+            }
+
             // Automatic zero-downtime password hash upgrade (e.g. from Bcrypt to Argon2id or when cost/pepper changes)
             $autoRehash = function_exists('config') ? (bool) config('auth.hash.auto_rehash', true) : true;
             if ($autoRehash) {
@@ -304,7 +372,20 @@ class Auth
         $_SESSION = [];
 
         if (!headers_sent()) {
-            @session_regenerate_id(true);
+            $params = session_get_cookie_params();
+            setcookie(
+                session_name(),
+                '',
+                [
+                    'expires'  => time() - 42000,
+                    'path'     => $params['path'] ?: '/',
+                    'domain'   => $params['domain'] ?: '',
+                    'secure'   => (bool) $params['secure'],
+                    'httponly' => (bool) $params['httponly'],
+                    'samesite' => $params['samesite'] ?: 'Lax',
+                ]
+            );
+            @session_destroy();
         }
     }
 

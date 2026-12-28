@@ -55,15 +55,16 @@ class Installer
             $projectName = 'Srin Application';
         }
 
-        // 3. Update APP_NAME and MAIL_FROM_NAME in .env
+        // 3. Update APP_NAME and MAIL_FROM_NAME in .env (use callbacks to avoid backreference injection)
+        $safeProjectName = str_replace(['"', "\r", "\n", "\0"], '', $projectName);
         if (preg_match('/^APP_NAME=.*$/m', $content)) {
-            $content = preg_replace('/^APP_NAME=.*$/m', "APP_NAME=\"{$projectName}\"", $content);
+            $content = preg_replace_callback('/^APP_NAME=.*$/m', fn() => "APP_NAME=\"{$safeProjectName}\"", $content);
         } else {
-            $content = "APP_NAME=\"{$projectName}\"\n" . $content;
+            $content = "APP_NAME=\"{$safeProjectName}\"\n" . $content;
         }
 
         if (preg_match('/^MAIL_FROM_NAME=.*$/m', $content)) {
-            $content = preg_replace('/^MAIL_FROM_NAME=.*$/m', "MAIL_FROM_NAME=\"{$projectName}\"", $content);
+            $content = preg_replace_callback('/^MAIL_FROM_NAME=.*$/m', fn() => "MAIL_FROM_NAME=\"{$safeProjectName}\"", $content);
         }
 
         // 4. Generate cryptographically secure 256-bit APP_KEY if empty or forced
@@ -73,14 +74,14 @@ class Installer
         if (!$hasKey || $force) {
             $generatedKey = 'base64:' . base64_encode(random_bytes(32));
             if (preg_match('/^APP_KEY=.*$/m', $content)) {
-                $content = preg_replace('/^APP_KEY=.*$/m', "APP_KEY={$generatedKey}", $content);
+                $content = preg_replace_callback('/^APP_KEY=.*$/m', fn() => "APP_KEY={$generatedKey}", $content);
             } else {
                 $content .= "\nAPP_KEY={$generatedKey}\n";
             }
         }
 
-        file_put_contents($envFile, $content);
-        @chmod($envFile, 0600);
+        // 5. Write .env atomically with restricted 0600 permissions (avoids TOCTOU world-readable window)
+        self::writePrivateFile($envFile, $content);
 
         // Print confirmation banner
         echo PHP_EOL;
@@ -103,5 +104,30 @@ class Installer
             'name' => $projectName,
             'key'  => $generatedKey,
         ];
+    }
+
+    /**
+     * Atomically write a sensitive file (e.g. .env) with restrictive 0600 permissions.
+     */
+    public static function writePrivateFile(string $path, string $content): bool
+    {
+        $dir = dirname($path);
+        $oldUmask = umask(0077);
+        $tmp = $dir . '/.env.tmp.' . bin2hex(random_bytes(8));
+        $written = @file_put_contents($tmp, $content, LOCK_EX);
+        if ($written === false) {
+            umask($oldUmask);
+            return false;
+        }
+        @chmod($tmp, 0600);
+        $renamed = @rename($tmp, $path);
+        if (!$renamed) {
+            @unlink($tmp);
+            umask($oldUmask);
+            return false;
+        }
+        @chmod($path, 0600);
+        umask($oldUmask);
+        return true;
     }
 }

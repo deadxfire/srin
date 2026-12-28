@@ -5,6 +5,22 @@ namespace Core;
 class Response
 {
     /**
+     * Determine whether the current client expects a JSON response (API, AJAX, or Accept header).
+     */
+    public static function expectsJson(): bool
+    {
+        if (Request::isAjax()) {
+            return true;
+        }
+        $accept = strtolower((string) ($_SERVER['HTTP_ACCEPT'] ?? ''));
+        if (str_contains($accept, 'application/json') && !str_contains($accept, 'text/html')) {
+            return true;
+        }
+        $uri = Request::uri();
+        return $uri === '/api' || str_starts_with($uri, '/api/');
+    }
+
+    /**
      * Send HTTP status code.
      */
     public static function status(int $code): void
@@ -24,7 +40,7 @@ class Response
             header('Content-Type: application/json; charset=utf-8');
         }
         if (Request::method() !== 'HEAD') {
-            echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+            echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE);
         }
         if (class_exists(Igniter::class)) {
             Igniter::trigger('response');
@@ -40,6 +56,10 @@ class Response
     {
         self::status($statusCode);
         $cleanUrl = Security::cleanUrl($url);
+        // Block dangerous URI schemes (javascript:, data:, vbscript:)
+        if (preg_match('#^(?:javascript|data|vbscript):#i', ltrim($cleanUrl))) {
+            $cleanUrl = '/';
+        }
         if (!headers_sent()) {
             header("Location: {$cleanUrl}");
         }
@@ -57,22 +77,35 @@ class Response
     public static function back(int $statusCode = 302, string $fallback = '/'): void
     {
         $referer = trim((string) ($_SERVER['HTTP_REFERER'] ?? ''));
-        $target = (str_starts_with($fallback, '/') && !str_starts_with($fallback, '//')) ? $fallback : '/';
+        $isSafeRelative = static fn(string $path): bool =>
+            str_starts_with($path, '/') && !str_starts_with($path, '//') && !str_contains($path, '\\');
+
+        $target = $isSafeRelative($fallback) ? $fallback : '/';
 
         if ($referer !== '' && filter_var($referer, FILTER_VALIDATE_URL)) {
             $refScheme = strtolower((string) parse_url($referer, PHP_URL_SCHEME));
             $refHost = strtolower((string) parse_url($referer, PHP_URL_HOST));
 
-            $currentHost = strtolower((string) ($_SERVER['HTTP_HOST'] ?? $_SERVER['SERVER_NAME'] ?? 'localhost'));
-            if (str_contains($currentHost, ':')) {
-                $currentHost = explode(':', $currentHost)[0];
+            $allowedHost = '';
+            $configuredBase = function_exists('config') ? (string) config('app.base_url', '') : '';
+            if ($configuredBase !== '' && preg_match('#^https?://#i', $configuredBase)) {
+                $allowedHost = strtolower((string) parse_url($configuredBase, PHP_URL_HOST));
+            }
+            if ($allowedHost === '') {
+                $rawHost = strtolower(trim((string) ($_SERVER['HTTP_HOST'] ?? $_SERVER['SERVER_NAME'] ?? 'localhost')));
+                if (str_contains($rawHost, ':')) {
+                    $rawHost = explode(':', $rawHost)[0];
+                }
+                if (preg_match('/^[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?)*$/', $rawHost)) {
+                    $allowedHost = $rawHost;
+                }
             }
 
             // Only allow redirect to same host via http or https
-            if (in_array($refScheme, ['http', 'https'], true) && $refHost !== '' && $refHost === $currentHost) {
+            if (in_array($refScheme, ['http', 'https'], true) && $refHost !== '' && $allowedHost !== '' && $refHost === $allowedHost) {
                 $target = $referer;
             }
-        } elseif (str_starts_with($referer, '/') && !str_starts_with($referer, '//')) {
+        } elseif ($isSafeRelative($referer)) {
             $target = $referer;
         }
 
@@ -89,7 +122,7 @@ class Response
             header('Content-Type: text/html; charset=utf-8');
         }
         if (Request::method() !== 'HEAD') {
-            echo $content;
+            echo View::injectDefaultFavicon($content);
         }
     }
 
@@ -140,30 +173,112 @@ class Response
             exit;
         }
 
-        // Clean output buffer to ensure clean binary download
+        // Security Check 4: Block hidden dotfiles and server-side script extensions inside assets/
+        $relativeAsset = substr($targetPath, strlen($assetsDir . DIRECTORY_SEPARATOR));
+        foreach (explode(DIRECTORY_SEPARATOR, $relativeAsset) as $segment) {
+            if (str_starts_with($segment, '.')) {
+                self::renderError(404, "Downloadable file not found.");
+                exit;
+            }
+        }
+        $ext = strtolower(pathinfo($targetPath, PATHINFO_EXTENSION));
+        if (in_array($ext, FileGuard::FORBIDDEN_EXTENSIONS, true)) {
+            self::renderError(404, "Downloadable file not found.");
+            exit;
+        }
+
+        self::streamAttachment($targetPath, $downloadName, false);
+    }
+
+    /**
+     * Securely download a private file from isolated storage/ directory.
+     * Requires an active authenticated session and optional authorization check.
+     */
+    public static function downloadPrivate(string $storagePath, ?string $downloadName = null, ?callable $authorizer = null): void
+    {
+        $user = Auth::user();
+        if (!$user || !Auth::isActive($user)) {
+            self::renderError(401, 'Authentication required.');
+            exit;
+        }
+
+        if ($authorizer !== null && $authorizer($user) !== true) {
+            self::renderError(403, 'Forbidden: You do not have permission to download this file.');
+            exit;
+        }
+
+        $decoded = rawurldecode($storagePath);
+        if (
+            str_contains($storagePath, "\0") || str_contains($storagePath, '..') ||
+            str_contains($decoded, "\0") || str_contains($decoded, '..')
+        ) {
+            self::renderError(404, "Downloadable file not found.");
+            exit;
+        }
+
+        $clean = ltrim(str_replace(['\\', '/'], '/', $storagePath), '/');
+        if (str_starts_with($clean, 'storage/')) {
+            $clean = substr($clean, 8);
+        }
+
+        $baseDir = dirname(__DIR__);
+        $storageDir = realpath($baseDir . '/storage');
+        if (!$storageDir) {
+            self::renderError(404, "Downloadable file not found.");
+            exit;
+        }
+
+        $targetPath = realpath($storageDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $clean));
+        if (!$targetPath || !is_file($targetPath) || !str_starts_with($targetPath, $storageDir . DIRECTORY_SEPARATOR)) {
+            self::renderError(404, "Downloadable file not found.");
+            exit;
+        }
+
+        $relative = substr($targetPath, strlen($storageDir . DIRECTORY_SEPARATOR));
+        foreach (explode(DIRECTORY_SEPARATOR, $relative) as $segment) {
+            if (str_starts_with($segment, '.')) {
+                self::renderError(404, "Downloadable file not found.");
+                exit;
+            }
+        }
+
+        $ext = strtolower(pathinfo($targetPath, PATHINFO_EXTENSION));
+        if (in_array($ext, FileGuard::FORBIDDEN_EXTENSIONS, true)) {
+            self::renderError(404, "Downloadable file not found.");
+            exit;
+        }
+
+        self::streamAttachment($targetPath, $downloadName, true);
+    }
+
+    /**
+     * Stream a validated file as a hardened attachment download.
+     */
+    protected static function streamAttachment(string $targetPath, ?string $downloadName, bool $isPrivate): void
+    {
         if (ob_get_level()) {
             ob_end_clean();
         }
 
-        $filename = ($downloadName !== null && $downloadName !== '') ? $downloadName : basename($targetPath);
-        $filename = str_replace(["\r", "\n", "\0", '/', '\\', '"', "'"], '', $filename);
-        $filename = trim($filename);
-        if ($filename === '') {
-            $filename = basename($targetPath);
-            $filename = str_replace(["\r", "\n", "\0", '/', '\\', '"', "'"], '', $filename);
-        }
-
-        $mimeType = mime_content_type($targetPath) ?: 'application/octet-stream';
+        $rawName = ($downloadName !== null && $downloadName !== '') ? $downloadName : basename($targetPath);
+        $filename = FileGuard::sanitizeDownloadFilename($rawName, 'download');
+        $mimeType = FileGuard::detectMime($targetPath);
 
         header('Content-Description: File Transfer');
         header('Content-Type: ' . $mimeType);
         header('Content-Disposition: attachment; filename="' . $filename . '"');
         header('Content-Transfer-Encoding: binary');
-        header('Expires: 0');
-        header('Cache-Control: must-revalidate, post-check=0, pre-check=0');
-        header('Pragma: public');
-        header('Content-Length: ' . filesize($targetPath));
         header('X-Content-Type-Options: nosniff');
+        header("Content-Security-Policy: default-src 'none'; sandbox");
+        header('Expires: 0');
+        if ($isPrivate) {
+            header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
+            header('Pragma: no-cache');
+        } else {
+            header('Cache-Control: must-revalidate, post-check=0, pre-check=0');
+            header('Pragma: public');
+        }
+        header('Content-Length: ' . filesize($targetPath));
 
         readfile($targetPath);
         exit;
@@ -207,6 +322,16 @@ class Response
         $statusText = $statusPhrases[$code] ?? 'Error';
         $finalMessage = $message !== '' ? $message : $statusText;
         $title = "{$code} - {$statusText}";
+
+        // Return structured JSON error responses for API / AJAX requests
+        if (self::expectsJson()) {
+            self::json([
+                'error'   => $statusText,
+                'message' => $finalMessage,
+                'status'  => $code,
+            ], $code);
+            return;
+        }
 
         $pagesDir = dirname(__DIR__) . '/Pages';
         $errorFileSrin = $pagesDir . "/errors/{$code}.srin.php";
@@ -253,9 +378,13 @@ class Response
      */
     protected static function defaultErrorPage(int $code, string $statusText, string $message): string
     {
-        $homeUrl = function_exists('url') ? url('/') : '/';
-        $safeStatus = htmlspecialchars($statusText, ENT_QUOTES, 'UTF-8');
-        $safeMsg = htmlspecialchars($message, ENT_QUOTES, 'UTF-8');
+        $homeUrl = Security::escapeUrl(function_exists('url') ? url('/') : '/', '/');
+        $logoLightUrl = Security::escapeUrl(function_exists('asset') ? asset('/images/logo-light.svg') : '/assets/images/logo-light.svg', '/assets/images/logo-light.svg');
+        $faviconSvgUrl = Security::escapeUrl(function_exists('asset') ? asset('/favicon.svg') : '/assets/favicon.svg', '/assets/favicon.svg');
+        $faviconIcoUrl = Security::escapeUrl(function_exists('asset') ? asset('/favicon.ico') : '/assets/favicon.ico', '/assets/favicon.ico');
+        $safeStatus = Security::escape($statusText);
+        $safeMsg = Security::escape($message);
+        $nonce = Security::escapeAttr(Security::cspNonce());
 
         return <<<HTML
         <!DOCTYPE html>
@@ -264,7 +393,9 @@ class Response
             <meta charset="UTF-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
             <title>{$code} - {$safeStatus}</title>
-            <style>
+            <link rel="icon" type="image/svg+xml" href="{$faviconSvgUrl}">
+            <link rel="alternate icon" href="{$faviconIcoUrl}">
+            <style nonce="{$nonce}">
                 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
                 body {
                     font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -285,6 +416,13 @@ class Response
                     padding: 44px 32px;
                     text-align: center;
                     box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+                }
+                .brand-mark {
+                    width: 48px;
+                    height: 48px;
+                    border-radius: 10px;
+                    margin: 0 auto 16px;
+                    display: block;
                 }
                 .error-badge {
                     display: inline-block;
@@ -348,6 +486,7 @@ class Response
         </head>
         <body>
             <div class="error-card">
+                <img src="{$logoLightUrl}" alt="Srin Engine" class="brand-mark">
                 <div class="error-badge">{$code}</div>
                 <h1>{$safeStatus}</h1>
                 <p class="error-desc">{$safeMsg}</p>

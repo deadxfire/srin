@@ -22,7 +22,7 @@ class Igniter
     /**
      * Framework version.
      */
-    public const VERSION = '1.3.0';
+    public const VERSION = '1.4.0';
 
     /**
      * Boot timestamp in microtime.
@@ -55,7 +55,7 @@ class Igniter
 
     /**
      * Dynamic middlewares executed before route dispatch.
-     * @var array<callable|string>
+     * @var array<callable|string|object>
      */
     protected static array $middlewares = [];
 
@@ -173,15 +173,17 @@ class Igniter
 
     /**
      * Register a dynamic global middleware.
-     * Middleware receives ($requestUri, $nextClosure).
+     * Supports Closures/callables, Core\Middleware / Core\Checkpoint instances,
+     * registered aliases (e.g. 'csrf', 'throttle:60,60'), or class names.
      *
      * Example:
+     *   Igniter::middleware('https');
+     *   Igniter::middleware('throttle:120,60');
      *   Igniter::middleware(function($uri, $next) {
-     *       // inspect or modify request
      *       return $next();
      *   });
      */
-    public static function middleware(callable|string $middleware): void
+    public static function middleware(callable|string|object $middleware): void
     {
         self::$middlewares[] = $middleware;
     }
@@ -267,14 +269,11 @@ class Igniter
         // 1. Load environment variables
         App::loadEnv();
 
-        // 2. Detect HTTPS / secure transport (direct or behind reverse proxies)
-        $isHttps = (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off')
-            || (!empty($_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower((string) $_SERVER['HTTP_X_FORWARDED_PROTO']) === 'https')
-            || (!empty($_SERVER['HTTP_X_FORWARDED_SSL']) && strtolower((string) $_SERVER['HTTP_X_FORWARDED_SSL']) === 'on')
-            || (!empty($_SERVER['SERVER_PORT']) && (int) $_SERVER['SERVER_PORT'] === 443);
+        // 2. Detect HTTPS / secure transport (forwarded headers trusted only from APP_TRUSTED_PROXIES)
+        $isHttps = Request::isSecure();
 
         // 3. Configure Hardened Session Settings & Lazy Session Start
-        if (session_status() === PHP_SESSION_NONE) {
+        if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
             ini_set('session.cookie_httponly', '1');
             ini_set('session.use_only_cookies', '1');
             ini_set('session.use_strict_mode', '1');
@@ -299,6 +298,9 @@ class Igniter
             header('X-XSS-Protection: 0');
             header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
             header('Referrer-Policy: strict-origin-when-cross-origin');
+            if (config('app.csp_enabled', true)) {
+                header('Content-Security-Policy: ' . Security::buildCspHeader($isHttps));
+            }
             if ($isHttps) {
                 header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
             }
@@ -370,17 +372,63 @@ class Igniter
                 if (is_callable($middleware)) {
                     return $middleware(Request::uri(), $currentNext);
                 }
-                if (is_string($middleware) && class_exists($middleware)) {
-                    $instance = new $middleware();
-                    if (method_exists($instance, 'handle')) {
-                        return $instance->handle(Request::uri(), $currentNext);
-                    }
+
+                if ($middleware instanceof Middleware) {
+                    return $middleware->runGlobal(Request::uri(), $currentNext);
                 }
+
+                if ($middleware instanceof Checkpoint) {
+                    $status = $middleware->enter();
+                    if ($status !== true) {
+                        Response::renderError(403, 'Forbidden');
+                        return false;
+                    }
+                    $result = $currentNext();
+                    return $middleware->leave($result);
+                }
+
+                if (is_string($middleware)) {
+                    if (class_exists($middleware)) {
+                        $instance = new $middleware();
+                        if ($instance instanceof Middleware) {
+                            return $instance->runGlobal(Request::uri(), $currentNext);
+                        }
+                        if ($instance instanceof Checkpoint) {
+                            $status = $instance->enter();
+                            if ($status !== true) {
+                                Response::renderError(403, 'Forbidden');
+                                return false;
+                            }
+                            $result = $currentNext();
+                            return $instance->leave($result);
+                        }
+                        if (method_exists($instance, 'handle')) {
+                            return $instance->handle(Request::uri(), $currentNext);
+                        }
+                    }
+
+                    // Resolve alias / parameterized alias (e.g. 'csrf', 'throttle:60,60') or Middleware\ class
+                    $instance = Checkpoint::resolve($middleware);
+                    if ($instance instanceof Middleware) {
+                        return $instance->runGlobal(Request::uri(), $currentNext);
+                    }
+                    $status = $instance->enter();
+                    if ($status !== true) {
+                        Response::renderError(403, 'Forbidden');
+                        return false;
+                    }
+                    $result = $currentNext();
+                    return $instance->leave($result);
+                }
+
                 return $currentNext();
             };
         }
 
-        $next();
+        $result = $next();
+        if ($result === false) {
+            Response::renderError(403, 'Forbidden');
+        }
     }
 
     /**

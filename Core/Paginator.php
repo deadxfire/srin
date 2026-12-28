@@ -188,7 +188,7 @@ class Paginator implements IteratorAggregate, Countable, ArrayAccess, JsonSerial
         $parameters = array_merge($existing, $this->query, [$this->pageName => $page]);
         $queryString = http_build_query($parameters);
 
-        return $basePath . ($queryString !== '' ? '?' . $queryString : '');
+        return Security::safeUrl($basePath . ($queryString !== '' ? '?' . $queryString : ''), '/');
     }
 
     /**
@@ -216,8 +216,9 @@ class Paginator implements IteratorAggregate, Countable, ArrayAccess, JsonSerial
             return '';
         }
 
+        $nonce = Security::escapeAttr(Security::cspNonce());
         $html = '<nav class="srin-pagination-wrapper" aria-label="Pagination Navigation">';
-        $html .= '<style>
+        $html .= '<style nonce="' . $nonce . '">
             .srin-pagination-wrapper { margin: 24px 0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; font-family: inherit; }
             .srin-pagination-info { font-size: 0.875rem; color: #64748b; }
             .srin-pagination { display: inline-flex; list-style: none; padding: 0; margin: 0; border-radius: 8px; border: 1px solid #e2e8f0; background: #ffffff; box-shadow: 0 1px 2px 0 rgba(0,0,0,0.05); }
@@ -248,7 +249,7 @@ class Paginator implements IteratorAggregate, Countable, ArrayAccess, JsonSerial
         if ($this->onFirstPage()) {
             $html .= '<li class="srin-page-item disabled"><span class="srin-page-link" aria-hidden="true">&laquo; Previous</span></li>';
         } else {
-            $html .= '<li class="srin-page-item"><a class="srin-page-link" href="' . htmlspecialchars($this->previousPageUrl(), ENT_QUOTES, 'UTF-8') . '" rel="prev">&laquo; Previous</a></li>';
+            $html .= '<li class="srin-page-item"><a class="srin-page-link" href="' . Security::escapeUrl($this->previousPageUrl()) . '" rel="prev">&laquo; Previous</a></li>';
         }
 
         // Smart Page Number Generation with ellipsis (...)
@@ -284,13 +285,13 @@ class Paginator implements IteratorAggregate, Countable, ArrayAccess, JsonSerial
             } elseif ($el === $this->currentPage) {
                 $html .= '<li class="srin-page-item active" aria-current="page"><span class="srin-page-link">' . $el . '</span></li>';
             } else {
-                $html .= '<li class="srin-page-item"><a class="srin-page-link" href="' . htmlspecialchars($this->url((int) $el), ENT_QUOTES, 'UTF-8') . '">' . $el . '</a></li>';
+                $html .= '<li class="srin-page-item"><a class="srin-page-link" href="' . Security::escapeUrl($this->url((int) $el)) . '">' . $el . '</a></li>';
             }
         }
 
         // Next button
         if ($this->hasMorePages()) {
-            $html .= '<li class="srin-page-item"><a class="srin-page-link" href="' . htmlspecialchars($this->nextPageUrl(), ENT_QUOTES, 'UTF-8') . '" rel="next">Next &raquo;</a></li>';
+            $html .= '<li class="srin-page-item"><a class="srin-page-link" href="' . Security::escapeUrl($this->nextPageUrl()) . '" rel="next">Next &raquo;</a></li>';
         } else {
             $html .= '<li class="srin-page-item disabled"><span class="srin-page-link" aria-hidden="true">Next &raquo;</span></li>';
         }

@@ -223,12 +223,51 @@ class Router
     }
 
     /**
+     * Deny-by-default access control override (null reads config('auth.deny_by_default', true)).
+     */
+    protected static ?bool $denyByDefault = null;
+
+    /**
+     * Enable or disable deny-by-default route access control.
+     */
+    public static function setDenyByDefault(bool $enabled): void
+    {
+        self::$denyByDefault = $enabled;
+    }
+
+    /**
+     * Determine whether deny-by-default access control is currently enabled.
+     */
+    public static function isDenyByDefault(): bool
+    {
+        if (self::$denyByDefault !== null) {
+            return self::$denyByDefault;
+        }
+        return function_exists('config') ? (bool) config('auth.deny_by_default', true) : true;
+    }
+
+    /**
+     * Reset all registered routes and routing state (primarily for automated testing).
+     */
+    public static function reset(): void
+    {
+        self::$routes = [];
+        self::$namedRoutes = [];
+        self::$currentRoute = null;
+        self::$fallbackHandler = null;
+        self::$groupStack = [];
+        self::$denyByDefault = null;
+    }
+
+    /**
      * Internal helper to register a route with active group attributes.
      */
     protected static function addRoute(string $method, string $path, mixed $handler): Route
     {
         $prefix = '';
         $checkpoints = [];
+        $roles = [];
+        $isPublic = false;
 
         foreach (self::$groupStack as $group) {
             if (!empty($group['prefix'])) {
@@ -238,6 +277,17 @@ class Router
                 $cps = is_array($group['checkpoint']) ? $group['checkpoint'] : [$group['checkpoint']];
                 $checkpoints = array_merge($checkpoints, $cps);
             }
+            if (!empty($group['middleware'])) {
+                $mws = is_array($group['middleware']) ? $group['middleware'] : [$group['middleware']];
+                $checkpoints = array_merge($checkpoints, $mws);
+            }
+            if (!empty($group['role'])) {
+                $rls = is_array($group['role']) ? $group['role'] : [$group['role']];
+                $roles = array_merge($roles, $rls);
+            }
+            if (!empty($group['public'])) {
+                $isPublic = true;
+            }
         }
 
         $fullPath = $prefix !== '' ? $prefix . '/' . ltrim($path, '/') : $path;
@@ -246,6 +296,12 @@ class Router
 
         if (!empty($checkpoints)) {
             $route->checkpoint($checkpoints);
+        }
+        if (!empty($roles)) {
+            $route->role($roles);
+        }
+        if ($isPublic && empty($checkpoints) && empty($roles)) {
+            $route->public(true);
         }
 
         self::$routes[] = $route;
@@ -291,6 +347,88 @@ class Router
     }
 
     /**
+     * Compile a route path into a strict, anchored regex with static segments escaped.
+     */
+    protected static function compilePattern(string $routePath): string
+    {
+        $segments = preg_split('/(\{[a-zA-Z0-9_]+\})/', $routePath, -1, PREG_SPLIT_DELIM_CAPTURE);
+        $regex = '';
+        foreach ($segments as $segment) {
+            if (preg_match('/^\{[a-zA-Z0-9_]+\}$/', $segment)) {
+                $regex .= '([^/]+)';
+            } else {
+                $regex .= preg_quote($segment, '#');
+            }
+        }
+        return '#^' . $regex . '$#';
+    }
+
+    /**
+     * Enforce server-side route access policy (deny-by-default, checkpoints, and roles).
+     *
+     * @return mixed Result from executing the action, or null/void after sending a denial response.
+     */
+    protected static function executeWithAccessControl(Route $route, callable $action): mixed
+    {
+        $checkpoints = $route->getCheckpoints();
+        $roles = $route->getRoles();
+
+        // 1. Deny-by-default: reject routes without an explicit access policy
+        if (self::isDenyByDefault() && !$route->hasAccessPolicy()) {
+            if (function_exists('log_warning')) {
+                log_warning('Access denied by default: route lacks explicit access policy', [
+                    'method' => $route->getMethod(),
+                    'path'   => $route->getPath(),
+                    'ip'     => Request::ip(),
+                ]);
+            }
+            Response::renderError(403, 'Access denied: this route has no configured access policy.');
+            return null;
+        }
+
+        // 2. Wrap action with server-side role authorization when ->role(...) is configured
+        $guardedAction = $action;
+        if (!empty($roles)) {
+            $guardedAction = function () use ($roles, $action, $route) {
+                $user = Auth::user();
+                if (!$user) {
+                    if (Response::expectsJson()) {
+                        Response::renderError(401, 'Authentication required.');
+                    }
+                    $loginUrl = function_exists('config') ? (string) config('auth.login_url', '/login') : '/login';
+                    if (function_exists('flash')) {
+                        flash('error', 'Please sign in to access this page.');
+                    }
+                    Response::redirect($loginUrl);
+                    return null;
+                }
+
+                if (!Auth::hasRole($roles)) {
+                    if (function_exists('log_warning')) {
+                        log_warning('Role authorization denied', [
+                            'path'           => $route->getPath(),
+                            'required_roles' => $roles,
+                            'user_id'        => $user->id ?? null,
+                            'ip'             => Request::ip(),
+                        ]);
+                    }
+                    Response::renderError(403, 'Forbidden: insufficient permissions.');
+                    return null;
+                }
+
+                return $action();
+            };
+        }
+
+        // 3. Execute attached checkpoints before the action (fail-closed)
+        if (!empty($checkpoints)) {
+            return Checkpoint::run($checkpoints, $guardedAction);
+        }
+
+        return $guardedAction();
+    }
+
+    /**
      * Dispatch the current request through registered routes.
      */
     public static function dispatch(): void
@@ -300,8 +438,7 @@ class Router
         $allowedMethodsForUri = [];
 
         foreach (self::$routes as $route) {
-            $pattern = preg_replace('/\{([a-zA-Z0-9_]+)\}/', '([^/]+)', $route->getPath());
-            $pattern = "#^" . $pattern . "$#";
+            $pattern = self::compilePattern($route->getPath());
 
             if (preg_match($pattern, $uri, $matches)) {
                 $routeMethod = $route->getMethod();
@@ -318,8 +455,6 @@ class Router
                 $params = array_map('rawurldecode', $matches);
                 self::$currentRoute = $route;
 
-                $checkpoints = $route->getCheckpoints();
-
                 $action = function () use ($route, $params) {
                     return self::executeHandler($route->getHandler(), $params);
                 };
@@ -329,12 +464,8 @@ class Router
                     ob_start();
                 }
 
-                // Run request through attached checkpoints
-                if (!empty($checkpoints)) {
-                    $result = Checkpoint::run($checkpoints, $action);
-                } else {
-                    $result = $action();
-                }
+                // Enforce deny-by-default, checkpoints, and role authorization
+                $result = self::executeWithAccessControl($route, $action);
 
                 if (is_string($result)) {
                     Response::html($result);
@@ -405,12 +536,21 @@ class Router
                 }
             }
 
+            $ref = new \ReflectionMethod($instance, $methodName);
+            if (!$ref->isPublic()) {
+                throw new Exception("Method [{$methodName}] on controller [{$controllerClass}] is not accessible.");
+            }
+
             return call_user_func_array([$instance, $methodName], $params);
         }
 
         if (is_array($handler) && count($handler) === 2) {
             [$class, $method] = $handler;
             $instance = is_object($class) ? $class : new $class();
+            $ref = new \ReflectionMethod($instance, $method);
+            if (!$ref->isPublic()) {
+                throw new Exception("Method [{$method}] is not accessible.");
+            }
             return call_user_func_array([$instance, $method], $params);
         }
 

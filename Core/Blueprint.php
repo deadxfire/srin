@@ -17,6 +17,9 @@ class Blueprint
 
     public function __construct(string $table)
     {
+        if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $table)) {
+            throw new \InvalidArgumentException("Invalid table name: {$table}");
+        }
         $this->table = $table;
     }
 
@@ -122,6 +125,9 @@ class Blueprint
      */
     protected function addColumn(string $type, string $name, array $params = []): FluentColumn
     {
+        if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $name)) {
+            throw new \InvalidArgumentException("Invalid column name: {$name}");
+        }
         $col = new FluentColumn($type, $name, $params);
         $this->columns[] = $col;
         return $col;
@@ -174,7 +180,7 @@ class Blueprint
                 return "{$name} BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY";
 
             case 'string':
-                $len = $params['length'] ?? 255;
+                $len = max(1, (int) ($params['length'] ?? 255));
                 $sqlType = "VARCHAR({$len})";
                 break;
 
@@ -199,8 +205,8 @@ class Blueprint
                 break;
 
             case 'decimal':
-                $p = $params['precision'] ?? 8;
-                $s = $params['scale'] ?? 2;
+                $p = max(1, (int) ($params['precision'] ?? 8));
+                $s = max(0, (int) ($params['scale'] ?? 2));
                 $sqlType = "DECIMAL({$p}, {$s})";
                 break;
 

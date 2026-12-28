@@ -218,6 +218,32 @@ class QueryBuilder
     }
 
     /**
+     * Scope query strictly to records owned by the given user object or ID.
+     * Fails closed (matches zero rows) when owner is null, empty, or invalid
+     * so unauthenticated requests never match rows where ownerColumn IS NULL.
+     */
+    public function ownedBy(mixed $userOrId, string $ownerColumn = 'user_id'): self
+    {
+        $ownerId = null;
+        if (is_object($userOrId)) {
+            $ownerId = $userOrId->id ?? null;
+        } elseif (is_int($userOrId) || is_string($userOrId)) {
+            $ownerId = $userOrId;
+        }
+
+        if ($ownerId === null || $ownerId === '' || (is_string($ownerId) && trim($ownerId) === '')) {
+            $this->wheres[] = [
+                'type'    => 'raw',
+                'boolean' => 'AND',
+                'sql'     => '0 = 1',
+            ];
+            return $this;
+        }
+
+        return $this->where($ownerColumn, $ownerId);
+    }
+
+    /**
      * Add a WHERE NULL condition.
      */
     public function whereNull(string $column, string $boolean = 'AND'): self

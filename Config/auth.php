@@ -61,5 +61,10 @@ return [
 
     // Fallback home URL
     'home_url' => '/',
+
+    // Deny-by-default route access control.
+    // When true, every route MUST explicitly declare ->public(), ->checkpoint(...),
+    // or ->role(...). Unconfigured routes fail closed with HTTP 403 Forbidden.
+    'deny_by_default' => (bool) env('AUTH_DENY_BY_DEFAULT', true),
 ];
 

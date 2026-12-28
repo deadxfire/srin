@@ -53,6 +53,9 @@ if (!function_exists('config')) {
         static $configs = [];
 
         $loadConfig = function (string $file) use (&$configs): array {
+            if (!preg_match('/^[a-zA-Z0-9_-]+$/', $file)) {
+                return [];
+            }
             if (!isset($configs[$file])) {
                 $path = dirname(__DIR__) . "/Config/{$file}.php";
                 if (file_exists($path)) {
@@ -71,9 +74,11 @@ if (!function_exists('config')) {
         }
 
         // If requesting a complete configuration array (e.g. config('app') or config('mail'))
-        $directFile = dirname(__DIR__) . "/Config/{$key}.php";
-        if (file_exists($directFile)) {
-            return $loadConfig($key);
+        if (preg_match('/^[a-zA-Z0-9_-]+$/', $key)) {
+            $directFile = dirname(__DIR__) . "/Config/{$key}.php";
+            if (file_exists($directFile)) {
+                return $loadConfig($key);
+            }
         }
 
         // If key contains dot notation (e.g. 'app.name', 'mail.smtp.host')
@@ -197,11 +202,8 @@ if (!function_exists('app_origin')) {
             return $url;
         }
 
-        // Dynamic scheme detection (including reverse proxies)
-        $isHttps = (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off')
-            || (!empty($_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower((string) $_SERVER['HTTP_X_FORWARDED_PROTO']) === 'https')
-            || (!empty($_SERVER['HTTP_X_FORWARDED_SSL']) && strtolower((string) $_SERVER['HTTP_X_FORWARDED_SSL']) === 'on')
-            || (!empty($_SERVER['SERVER_PORT']) && (int) $_SERVER['SERVER_PORT'] === 443);
+        // Dynamic scheme detection (forwarded headers trusted only from APP_TRUSTED_PROXIES)
+        $isHttps = \Core\Request::isSecure();
 
         $scheme = $isHttps ? 'https' : 'http';
 
@@ -563,7 +565,7 @@ if (!function_exists('flash')) {
      */
     function flash(string $key, ?string $message = null): ?string
     {
-        if (session_status() === PHP_SESSION_NONE) {
+        if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
             session_start();
         }
 
@@ -588,7 +590,7 @@ if (!function_exists('has_flash')) {
      */
     function has_flash(string $key): bool
     {
-        if (session_status() === PHP_SESSION_NONE) {
+        if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
             session_start();
         }
 
@@ -668,11 +670,89 @@ if (!function_exists('clear_old_inputs')) {
 
 if (!function_exists('e')) {
     /**
-     * Escape HTML output safely.
+     * Escape HTML output safely (XSS protection).
      */
-    function e(?string $value): string
+    function e(mixed $value): string
     {
-        return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        return Security::escape($value);
+    }
+}
+
+if (!function_exists('e_attr')) {
+    /**
+     * Escape value strictly for HTML attribute context.
+     */
+    function e_attr(mixed $value): string
+    {
+        return Security::escapeAttr($value);
+    }
+}
+
+if (!function_exists('e_js')) {
+    /**
+     * Encode value safely for JavaScript / JSON context.
+     */
+    function e_js(mixed $value): string
+    {
+        return Security::escapeJs($value);
+    }
+}
+
+if (!function_exists('safe_url')) {
+    /**
+     * Validate a URL for safe use in href/src attributes.
+     */
+    function safe_url(mixed $url, string $fallback = '#'): string
+    {
+        return Security::safeUrl($url, $fallback);
+    }
+}
+
+if (!function_exists('e_url')) {
+    /**
+     * Validate and HTML-attribute-escape a URL for href/src attributes.
+     */
+    function e_url(mixed $url, string $fallback = '#'): string
+    {
+        return Security::escapeUrl($url, $fallback);
+    }
+}
+
+if (!function_exists('clean_html')) {
+    /**
+     * Sanitize untrusted user-generated HTML using strict DOMDocument allowlisting.
+     */
+    function clean_html(string $html): string
+    {
+        return Security::sanitizeHtml($html);
+    }
+}
+
+if (!function_exists('csp_nonce')) {
+    /**
+     * Get the current request's Content Security Policy cryptographic nonce.
+     */
+    function csp_nonce(): string
+    {
+        return Security::cspNonce();
+    }
+}
+
+if (!function_exists('favicon_tags')) {
+    /**
+     * Render the default Srin light-logo favicon HTML tags.
+     * Optionally pass a custom favicon path to override the default.
+     */
+    function favicon_tags(?string $customPath = null): string
+    {
+        if ($customPath !== null && trim($customPath) !== '') {
+            $url = Security::escapeUrl(asset($customPath));
+            return '<link rel="icon" href="' . $url . '">';
+        }
+
+        $svgUrl = Security::escapeUrl(asset('/favicon.svg'), '/assets/favicon.svg');
+        $icoUrl = Security::escapeUrl(asset('/favicon.ico'), '/assets/favicon.ico');
+        return "<link rel=\"icon\" type=\"image/svg+xml\" href=\"{$svgUrl}\">\n    <link rel=\"alternate icon\" href=\"{$icoUrl}\">";
     }
 }
 
