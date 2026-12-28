@@ -18,7 +18,6 @@ class ComposerStaticInit769df824332685d8337a2d092b2c8412
         'M' =>
         array (
             'Model\\' => 6,
-            'Middleware\\' => 11,
         ),
         'D' =>
         array (
@@ -42,10 +41,6 @@ class ComposerStaticInit769df824332685d8337a2d092b2c8412
         'Model\\' =>
         array (
             0 => __DIR__ . '/../../..' . '/Model',
-        ),
-        'Middleware\\' =>
-        array (
-            0 => __DIR__ . '/../../..' . '/Middleware',
         ),
         'Database\\Seeders\\' =>
         array (
@@ -83,6 +78,11 @@ class ComposerStaticInit769df824332685d8337a2d092b2c8412
         'Core\\BaseController' => __DIR__ . '/../../..' . '/system/Core/BaseController.php',
         'Core\\Blueprint' => __DIR__ . '/../../..' . '/system/Core/Blueprint.php',
         'Core\\Checkpoint' => __DIR__ . '/../../..' . '/system/Core/Checkpoint.php',
+        'Core\\Checkpoints\\CsrfCheckpoint' => __DIR__ . '/../../..' . '/system/Core/Checkpoints/CsrfCheckpoint.php',
+        'Core\\Checkpoints\\JsonOnlyCheckpoint' => __DIR__ . '/../../..' . '/system/Core/Checkpoints/JsonOnlyCheckpoint.php',
+        'Core\\Checkpoints\\RequireHttpsCheckpoint' => __DIR__ . '/../../..' . '/system/Core/Checkpoints/RequireHttpsCheckpoint.php',
+        'Core\\Checkpoints\\RoleCheckpoint' => __DIR__ . '/../../..' . '/system/Core/Checkpoints/RoleCheckpoint.php',
+        'Core\\Checkpoints\\ThrottleCheckpoint' => __DIR__ . '/../../..' . '/system/Core/Checkpoints/ThrottleCheckpoint.php',
         'Core\\Command' => __DIR__ . '/../../..' . '/system/Core/Command.php',
         'Core\\Crypt' => __DIR__ . '/../../..' . '/system/Core/Crypt.php',
         'Core\\Database' => __DIR__ . '/../../..' . '/system/Core/Database.php',
@@ -93,12 +93,6 @@ class ComposerStaticInit769df824332685d8337a2d092b2c8412
         'Core\\Link' => __DIR__ . '/../../..' . '/system/Core/Link.php',
         'Core\\Log' => __DIR__ . '/../../..' . '/system/Core/Log.php',
         'Core\\Mailer' => __DIR__ . '/../../..' . '/system/Core/Mailer.php',
-        'Core\\Middleware' => __DIR__ . '/../../..' . '/system/Core/Middleware.php',
-        'Core\\Middlewares\\CsrfMiddleware' => __DIR__ . '/../../..' . '/system/Core/Middlewares/CsrfMiddleware.php',
-        'Core\\Middlewares\\JsonOnlyMiddleware' => __DIR__ . '/../../..' . '/system/Core/Middlewares/JsonOnlyMiddleware.php',
-        'Core\\Middlewares\\RequireHttpsMiddleware' => __DIR__ . '/../../..' . '/system/Core/Middlewares/RequireHttpsMiddleware.php',
-        'Core\\Middlewares\\RoleMiddleware' => __DIR__ . '/../../..' . '/system/Core/Middlewares/RoleMiddleware.php',
-        'Core\\Middlewares\\ThrottleMiddleware' => __DIR__ . '/../../..' . '/system/Core/Middlewares/ThrottleMiddleware.php',
         'Core\\Migration' => __DIR__ . '/../../..' . '/system/Core/Migration.php',
         'Core\\Migrator' => __DIR__ . '/../../..' . '/system/Core/Migrator.php',
         'Core\\Model' => __DIR__ . '/../../..' . '/system/Core/Model.php',

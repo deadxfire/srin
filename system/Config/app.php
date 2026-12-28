@@ -21,7 +21,7 @@ return [
     'name' => env('APP_NAME', 'Srin Engine'),
 
     // Framework Version
-    'version' => env('APP_VERSION', '1.5.0'),
+    'version' => env('APP_VERSION', '1.6.0'),
 
     // Lead Developer / Architect
     'developer' => 'Arindam Makar',

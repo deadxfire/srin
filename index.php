@@ -65,7 +65,6 @@ if (file_exists($composerAutoload)) {
             'Config\\'     => __DIR__ . '/system/Config/',
             'Model\\'            => __DIR__ . '/Model/',
             'Checkpoint\\'       => __DIR__ . '/Checkpoint/',
-            'Middleware\\'       => __DIR__ . '/Middleware/',
             'Database\\Seeders\\' => __DIR__ . '/database/seeders/',
             'Command\\'          => __DIR__ . '/Command/',
         ];

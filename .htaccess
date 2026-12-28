@@ -58,7 +58,7 @@ ErrorDocument 404 /index.php
     RewriteRule (^|/)\.(?!well-known/) - [F,L,NC]
 
     # Block direct HTTP access to sensitive system and application directories, CLI tool, and config files
-    RewriteRule ^(\.env(?:\..*)?$|composer\..+$|system/|database/|storage/|Model/|Controller/|Checkpoint/|Middleware/|Command/|Routes/|Pages/|srin(?:\.bat|\.php)?$) - [F,L,NC]
+    RewriteRule ^(\.env(?:\..*)?$|composer\..+$|system/|database/|storage/|Model/|Controller/|Checkpoint/|Command/|Routes/|Pages/|srin(?:\.bat|\.php)?$) - [F,L,NC]
 
     # Block server-side script types and dotfiles under assets/ (route them to the 404 handler)
     RewriteCond %{REQUEST_URI} ^/?assets/ [NC]

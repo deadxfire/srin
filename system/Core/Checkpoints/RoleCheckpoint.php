@@ -1,14 +1,15 @@
 <?php
 
-namespace Core\Middlewares;
+namespace Core\Checkpoints;
 
-use Core\Middleware;
+use Core\Checkpoint;
 
 /**
  * Enforces active authentication and server-side RBAC role authorization.
- * Usage: ->middleware('role:admin') or ->middleware('role:admin,editor')
+ * Fails closed with 403 when no role argument is provided.
+ * Usage: ->checkpoint('role:admin') or ->checkpoint('role:admin,editor')
  */
-class RoleMiddleware extends Middleware
+class RoleCheckpoint extends Checkpoint
 {
     /** @var array<int, string> */
     protected array $roles;
@@ -18,10 +19,9 @@ class RoleMiddleware extends Middleware
         $this->roles = array_values(array_filter(array_map('trim', $roles), fn($r) => $r !== ''));
     }
 
-    public function handle(): mixed
+    public function enter(): mixed
     {
         if (empty($this->roles)) {
-            // Fail closed when no role argument is provided
             return $this->deny('Forbidden: no role policy configured.', 403);
         }
 

@@ -110,8 +110,8 @@ getlink('/api/status', function() {
 // getlink('/dashboard', 'DashboardController@index')->name('dashboard')->checkpoint('auth');
 // getlink('/admin/settings', 'AdminController@settings')->name('admin.settings')->checkpoint(['auth', 'admin']);
 // getlink('/editor/posts', 'PostController@index')->name('editor.posts')->role(['admin', 'editor']);
-// postlink('/api/orders', 'OrderController@store')->name('api.orders.store')->middleware(['auth', 'json', 'throttle:30,60']);
-// postlink('/contact', 'ContactController@send')->name('contact.send')->public()->middleware(['csrf', 'throttle:5,60']);
+// postlink('/api/orders', 'OrderController@store')->name('api.orders.store')->checkpoint(['auth', 'json', 'throttle:30,60']);
+// postlink('/contact', 'ContactController@send')->name('contact.send')->public()->checkpoint(['csrf', 'throttle:5,60']);
 
 
 // ============================================================================

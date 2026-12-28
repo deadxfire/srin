@@ -34,7 +34,6 @@
             "Config\\": "system/Config/",
             "Model\\": "Model/",
             "Checkpoint\\": "Checkpoint/",
-            "Middleware\\": "Middleware/",
             "Database\\Seeders\\": "database/seeders/",
             "Command\\": "Command/"
         },

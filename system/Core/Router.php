@@ -277,10 +277,6 @@ class Router
                 $cps = is_array($group['checkpoint']) ? $group['checkpoint'] : [$group['checkpoint']];
                 $checkpoints = array_merge($checkpoints, $cps);
             }
-            if (!empty($group['middleware'])) {
-                $mws = is_array($group['middleware']) ? $group['middleware'] : [$group['middleware']];
-                $checkpoints = array_merge($checkpoints, $mws);
-            }
             if (!empty($group['role'])) {
                 $rls = is_array($group['role']) ? $group['role'] : [$group['role']];
                 $roles = array_merge($roles, $rls);

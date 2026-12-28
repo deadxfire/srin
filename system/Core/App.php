@@ -9,7 +9,7 @@ class App
     /**
      * Current framework version.
      */
-    public const VERSION = '1.5.0';
+    public const VERSION = '1.6.0';
 
     /**
      * Load environment variables from .env file into $_ENV, $_SERVER, and putenv().

@@ -1,15 +1,16 @@
 <?php
 
-namespace Core\Middlewares;
+namespace Core\Checkpoints;
 
-use Core\Middleware;
+use Core\Checkpoint;
 use Core\Request;
 
 /**
  * Enforces isolated per-IP rate limiting (HTTP 429).
- * Usage: ->middleware('throttle') or ->middleware('throttle:10,60')
+ * Uses real $_SERVER['REQUEST_METHOD'] so spoofed _method overrides cannot split buckets.
+ * Usage: ->checkpoint('throttle') or ->checkpoint('throttle:10,60')
  */
-class ThrottleMiddleware extends Middleware
+class ThrottleCheckpoint extends Checkpoint
 {
     protected int $maxAttempts;
     protected int $decaySeconds;
@@ -20,10 +21,10 @@ class ThrottleMiddleware extends Middleware
         $this->decaySeconds = max(1, (int) $decaySeconds);
     }
 
-    public function handle(): mixed
+    public function enter(): mixed
     {
         $realMethod = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
-        $key = 'mw_throttle:' . $realMethod . ':' . Request::uri();
+        $key = 'cp_throttle:' . $realMethod . ':' . Request::uri();
         $this->rateLimit($key, $this->maxAttempts, $this->decaySeconds);
         return $this->allow();
     }

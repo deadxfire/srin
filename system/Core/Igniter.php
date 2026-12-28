@@ -14,7 +14,7 @@ use Exception;
  * GitHub: https://github.com/deadxfire
  *
  * High-performance bootstrapper and dynamic lifecycle engine for Srin.
- * Provides dynamic service binding, lifecycle hooks, middleware execution,
+ * Provides dynamic service binding, lifecycle hooks, global checkpoint execution,
  * and microsecond benchmarking without external overhead.
  */
 class Igniter
@@ -22,7 +22,7 @@ class Igniter
     /**
      * Framework version.
      */
-    public const VERSION = '1.5.0';
+    public const VERSION = '1.6.0';
 
     /**
      * Boot timestamp in microtime.
@@ -54,10 +54,10 @@ class Igniter
     ];
 
     /**
-     * Dynamic middlewares executed before route dispatch.
+     * Dynamic global checkpoints executed before route dispatch.
      * @var array<callable|string|object>
      */
-    protected static array $middlewares = [];
+    protected static array $checkpoints = [];
 
     /**
      * Dynamic in-memory key-value state store.
@@ -172,20 +172,20 @@ class Igniter
     }
 
     /**
-     * Register a dynamic global middleware.
-     * Supports Closures/callables, Core\Middleware / Core\Checkpoint instances,
-     * registered aliases (e.g. 'csrf', 'throttle:60,60'), or class names.
+     * Register a dynamic global checkpoint executed before every route dispatch.
+     * Supports Closures/callables, Core\Checkpoint instances, registered aliases
+     * (e.g. 'https', 'csrf', 'throttle:60,60'), or Checkpoint class names.
      *
      * Example:
-     *   Igniter::middleware('https');
-     *   Igniter::middleware('throttle:120,60');
-     *   Igniter::middleware(function($uri, $next) {
+     *   Igniter::checkpoint('https');
+     *   Igniter::checkpoint('throttle:120,60');
+     *   Igniter::checkpoint(function($uri, $next) {
      *       return $next();
      *   });
      */
-    public static function middleware(callable|string|object $middleware): void
+    public static function checkpoint(callable|string|object $checkpoint): void
     {
-        self::$middlewares[] = $middleware;
+        self::$checkpoints[] = $checkpoint;
     }
 
     /**
@@ -330,7 +330,7 @@ class Igniter
         // 6. Trigger 'boot' lifecycle event
         self::trigger('boot');
 
-        // 7. Route and Dispatch through dynamic middleware pipeline
+        // 7. Route and Dispatch through dynamic global checkpoint pipeline
         try {
             $uri = Request::uri();
             self::trigger('request', $uri);
@@ -344,7 +344,7 @@ class Igniter
                 require_once $routesFile;
             }
 
-            // Run through registered dynamic middlewares
+            // Run through registered dynamic global checkpoints
             self::runPipeline(function () {
                 Router::dispatch();
             });
@@ -359,66 +359,43 @@ class Igniter
     }
 
     /**
-     * Execute registered dynamic middlewares in pipeline order.
+     * Execute registered dynamic global checkpoints in pipeline order.
      */
     protected static function runPipeline(callable $destination): void
     {
-        $pipeline = array_reverse(self::$middlewares);
+        $pipeline = array_reverse(self::$checkpoints);
 
         $next = $destination;
-        foreach ($pipeline as $middleware) {
+        foreach ($pipeline as $checkpoint) {
             $currentNext = $next;
-            $next = function () use ($middleware, $currentNext) {
-                if (is_callable($middleware)) {
-                    return $middleware(Request::uri(), $currentNext);
+            $next = function () use ($checkpoint, $currentNext) {
+                if (is_callable($checkpoint)) {
+                    return $checkpoint(Request::uri(), $currentNext);
                 }
 
-                if ($middleware instanceof Middleware) {
-                    return $middleware->runGlobal(Request::uri(), $currentNext);
+                if ($checkpoint instanceof Checkpoint) {
+                    return $checkpoint->runGlobal(Request::uri(), $currentNext);
                 }
 
-                if ($middleware instanceof Checkpoint) {
-                    $status = $middleware->enter();
-                    if ($status !== true) {
-                        Response::renderError(403, 'Forbidden');
-                        return false;
-                    }
-                    $result = $currentNext();
-                    return $middleware->leave($result);
-                }
-
-                if (is_string($middleware)) {
-                    if (class_exists($middleware)) {
-                        $instance = new $middleware();
-                        if ($instance instanceof Middleware) {
+                if (is_string($checkpoint)) {
+                    if (class_exists($checkpoint)) {
+                        $instance = new $checkpoint();
+                        if ($instance instanceof Checkpoint) {
                             return $instance->runGlobal(Request::uri(), $currentNext);
                         }
-                        if ($instance instanceof Checkpoint) {
+                        if (method_exists($instance, 'enter')) {
                             $status = $instance->enter();
                             if ($status !== true) {
                                 Response::renderError(403, 'Forbidden');
                                 return false;
                             }
-                            $result = $currentNext();
-                            return $instance->leave($result);
-                        }
-                        if (method_exists($instance, 'handle')) {
-                            return $instance->handle(Request::uri(), $currentNext);
+                            return $currentNext();
                         }
                     }
 
-                    // Resolve alias / parameterized alias (e.g. 'csrf', 'throttle:60,60') or Middleware\ class
-                    $instance = Checkpoint::resolve($middleware);
-                    if ($instance instanceof Middleware) {
-                        return $instance->runGlobal(Request::uri(), $currentNext);
-                    }
-                    $status = $instance->enter();
-                    if ($status !== true) {
-                        Response::renderError(403, 'Forbidden');
-                        return false;
-                    }
-                    $result = $currentNext();
-                    return $instance->leave($result);
+                    // Resolve alias / parameterized alias (e.g. 'csrf', 'throttle:60,60') or Checkpoint\ class
+                    $instance = Checkpoint::resolve($checkpoint);
+                    return $instance->runGlobal(Request::uri(), $currentNext);
                 }
 
                 return $currentNext();

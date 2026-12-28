@@ -96,9 +96,9 @@ class Route
     }
 
     /**
-     * Attach one or more checkpoints (gates) to this route.
+     * Attach one or more fail-closed checkpoints (security gates) to this route.
      * Example: getlink('/admin', 'Admin@index')->checkpoint('auth');
-     * Example: getlink('/reports', 'Report@index')->checkpoint(['auth', 'admin']);
+     * Example: postlink('/api/orders', 'Order@store')->checkpoint(['auth', 'json', 'throttle:30,60']);
      */
     public function checkpoint(string|array|object $checkpoints): self
     {
@@ -107,17 +107,6 @@ class Route
             $this->checkpoints[] = $cp;
         }
         return $this;
-    }
-
-    /**
-     * Attach one or more secure middlewares to this route.
-     * Alias of checkpoint() so deny-by-default and access policy enforcement remain unified.
-     * Example: getlink('/api/items', 'ItemController@store')->middleware(['auth', 'csrf', 'throttle:30,60']);
-     */
-    public function middleware(string|array|object $middleware): self
-    {
-        $list = is_array($middleware) ? $middleware : func_get_args();
-        return $this->checkpoint($list);
     }
 
     /**

@@ -1,16 +1,16 @@
 <?php
 
-namespace Core\Middlewares;
+namespace Core\Checkpoints;
 
-use Core\Middleware;
+use Core\Checkpoint;
 
 /**
  * Enforces CSRF token verification on all real state-changing HTTP requests.
- * Usage: ->middleware('csrf')
+ * Usage: ->checkpoint('csrf')
  */
-class CsrfMiddleware extends Middleware
+class CsrfCheckpoint extends Checkpoint
 {
-    public function handle(): mixed
+    public function enter(): mixed
     {
         $this->requireCsrf();
         return $this->allow();

@@ -1,16 +1,16 @@
 <?php
 
-namespace Core\Middlewares;
+namespace Core\Checkpoints;
 
-use Core\Middleware;
+use Core\Checkpoint;
 
 /**
  * Requires HTTPS transport (forwarded proto trusted only from APP_TRUSTED_PROXIES).
- * Usage: ->middleware('https')
+ * Usage: ->checkpoint('https')
  */
-class RequireHttpsMiddleware extends Middleware
+class RequireHttpsCheckpoint extends Checkpoint
 {
-    public function handle(): mixed
+    public function enter(): mixed
     {
         $this->requireHttps();
         return $this->allow();

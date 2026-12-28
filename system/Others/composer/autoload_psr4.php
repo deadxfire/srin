@@ -8,7 +8,6 @@ $baseDir = dirname(dirname($vendorDir));
 return array(
     'PHPMailer\\PHPMailer\\' => array($vendorDir . '/phpmailer/phpmailer/src'),
     'Model\\' => array($baseDir . '/Model'),
-    'Middleware\\' => array($baseDir . '/Middleware'),
     'Database\\Seeders\\' => array($baseDir . '/database/seeders'),
     'Core\\' => array($baseDir . '/system/Core'),
     'Controller\\' => array($baseDir . '/Controller'),
